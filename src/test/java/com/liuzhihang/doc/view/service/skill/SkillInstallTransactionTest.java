@@ -555,7 +555,7 @@ public class SkillInstallTransactionTest {
         try (var paths = Files.walk(root)) {
             for (Path path : paths.filter(candidate -> Files.isRegularFile(candidate,
                     java.nio.file.LinkOption.NOFOLLOW_LINKS)).sorted().toList()) {
-                snapshot.put(root.relativize(path).toString(),
+                snapshot.put(root.relativize(path).toString().replace(java.io.File.separatorChar, '/'),
                         SkillReleaseManifest.sha256(Files.readAllBytes(path)));
             }
         }

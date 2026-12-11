@@ -113,7 +113,7 @@ public final class CodexSkillReleaseAcceptanceTest extends LightJavaCodeInsightF
         Files.createDirectories(output);
         Path runRoot = Files.createTempDirectory(output, "bundled-client-").toRealPath();
         Path projectRoot = Files.createDirectory(runRoot.resolve("project"));
-        Path isolatedUser = Files.createDirectory(runRoot.resolve("home"));
+        Path isolatedUser = discoveryHome(runRoot);
         Path metadataRoot = Files.createDirectory(runRoot.resolve("metadata"));
         initializeLocalProject(projectRoot);
         Project project = projectAt(projectRoot);
@@ -231,12 +231,25 @@ public final class CodexSkillReleaseAcceptanceTest extends LightJavaCodeInsightF
             report.put("checks", checks);
             report.put("isolatedRoot", runRoot.toString());
             report.put("actualJvmCrashTested", false);
-            report.put("ordinaryHomeChanged", false);
+            report.put("disposableNativeWindowsProfileUsed", !isolatedUser.startsWith(runRoot));
             report.put("externalReleaseSourceUsed", false);
             report.put("releaseManifestOrArchiveInputUsed", false);
             Files.writeString(output.resolve("real-codex-lifecycle.json"),
                     new GsonBuilder().setPrettyPrinting().create().toJson(report));
         }
+    }
+
+    private static Path discoveryHome(Path runRoot) throws IOException {
+        String selectedProfile = System.getenv("DOC_VIEW_ACCEPTANCE_WINDOWS_PROFILE");
+        if (java.io.File.separatorChar != '\\' || selectedProfile == null || selectedProfile.isBlank()) {
+            return Files.createDirectory(runRoot.resolve("home"));
+        }
+        Path profile = requiredPath("DOC_VIEW_ACCEPTANCE_WINDOWS_PROFILE").toRealPath();
+        assertEquals("Use a disposable Windows account with its native home",
+                Path.of(System.getProperty("user.home")).toRealPath(), profile);
+        assertFalse("The disposable profile must have no .agents directory before this test",
+                Files.exists(profile.resolve(".agents"), java.nio.file.LinkOption.NOFOLLOW_LINKS));
+        return profile;
     }
 
     private static Process startCrashChild(CodexSkillScope scope, Path owner, Path metadataRoot, Path childTemp,
@@ -346,7 +359,7 @@ public final class CodexSkillReleaseAcceptanceTest extends LightJavaCodeInsightF
         Map<String, String> result = new LinkedHashMap<>();
         if (Files.exists(root)) try (var walk = Files.walk(root)) {
             for (Path file : walk.filter(Files::isRegularFile).sorted().toList()) {
-                result.put(root.relativize(file).toString(),
+                result.put(root.relativize(file).toString().replace(java.io.File.separatorChar, '/'),
                         SkillReleaseManifest.sha256(Files.readAllBytes(file)));
             }
         }
