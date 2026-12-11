@@ -11,6 +11,8 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
 final class SkillFixtureFactory {
+    static final String LEGACY_CLIENT = "codex-cli 0.169.0-alpha.11.1";
+
     record Fixture(SkillReleaseManifest manifest, byte[] archive, Map<String, byte[]> files, byte[] contract) {}
 
     private SkillFixtureFactory() {}

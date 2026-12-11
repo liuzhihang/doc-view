@@ -1,17 +1,18 @@
 package com.liuzhihang.doc.view.service.skill;
 
-import com.intellij.openapi.progress.ProgressIndicator;
+import com.intellij.openapi.progress.EmptyProgressIndicator;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.ui.TextFieldWithBrowseButton;
 import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.testFramework.fixtures.LightJavaCodeInsightFixtureTestCase;
+import com.intellij.ui.components.ActionLink;
 import com.intellij.ui.components.JBTextArea;
+import com.intellij.ui.components.JBTextField;
 import com.liuzhihang.doc.view.DocViewBundle;
 import com.liuzhihang.doc.view.ui.McpAiSettingsPanel;
-import org.junit.Assume;
 
+import javax.swing.JButton;
 import javax.swing.JComboBox;
-import javax.swing.JTextField;
 import java.awt.Component;
 import java.awt.Container;
 import java.lang.ref.Reference;
@@ -19,215 +20,215 @@ import java.lang.ref.WeakReference;
 import java.lang.reflect.Proxy;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Instant;
+import java.util.Comparator;
 import java.util.List;
-import java.util.Optional;
+import java.util.Map;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
 
-/** Uses real background Tasks and a local CLI fixture; never contacts GitHub or personal Skill directories. */
+import static org.junit.Assert.assertArrayEquals;
+
+/** Exercises the settings page's actual background Tasks with an isolated project and home. */
 public final class CodexSkillAutoCheckTest extends LightJavaCodeInsightFixtureTestCase {
     private Path root;
-    private String oldHome;
-    private String oldHeadless;
+    private Path home;
+    private Path projectRoot;
+    private Path metadataRoot;
+    private String previousHome;
+    private String previousIgnoreHeadless;
     private McpAiSettingsPanel panel;
 
-    @Override protected void setUp() throws Exception {
+    @Override
+    protected void setUp() throws Exception {
         super.setUp();
-        Assume.assumeTrue(CodexClientProbe.isVerifiedHost());
-        root = Files.createTempDirectory("doc-view-auto-check-").toRealPath();
-        oldHome = System.getProperty("user.home");
-        oldHeadless = System.getProperty("intellij.progress.task.ignoreHeadless");
-        Files.createDirectories(root.resolve("home"));
-        Files.createDirectories(root.resolve("project"));
-        System.setProperty("user.home", root.resolve("home").toString());
+        root = Files.createTempDirectory("doc-view-skill-settings-").toRealPath();
+        home = Files.createDirectory(root.resolve("home"));
+        projectRoot = Files.createDirectory(root.resolve("project"));
+        metadataRoot = Files.createDirectory(root.resolve("metadata"));
+        previousHome = System.getProperty("user.home");
+        previousIgnoreHeadless = System.getProperty("intellij.progress.task.ignoreHeadless");
+        System.setProperty("user.home", home.toString());
         System.setProperty("intellij.progress.task.ignoreHeadless", "true");
     }
 
-    @Override protected void tearDown() throws Exception {
+    @Override
+    protected void tearDown() throws Exception {
         try {
             if (panel != null) panel.dispose();
             PlatformTestUtil.waitForAllBackgroundActivityToCalmDown();
-            if (oldHome != null) System.setProperty("user.home", oldHome);
-            if (oldHeadless == null) System.clearProperty("intellij.progress.task.ignoreHeadless");
-            else System.setProperty("intellij.progress.task.ignoreHeadless", oldHeadless);
-            if (root != null) try (var files = Files.walk(root)) {
-                for (Path file : files.sorted(java.util.Comparator.reverseOrder()).toList()) Files.delete(file);
+            if (previousHome != null) System.setProperty("user.home", previousHome);
+            if (previousIgnoreHeadless == null) System.clearProperty("intellij.progress.task.ignoreHeadless");
+            else System.setProperty("intellij.progress.task.ignoreHeadless", previousIgnoreHeadless);
+            if (root != null) try (var paths = Files.walk(root)) {
+                for (Path path : paths.sorted(Comparator.reverseOrder()).toList()) Files.delete(path);
             }
-        } finally { super.tearDown(); }
-    }
-
-    public void testOpeningAndScopeChangeCheckOnceWithoutInstalling() throws Exception {
-        AtomicInteger checks = new AtomicInteger();
-        createPanel(source(indicator -> { checks.incrementAndGet(); return Optional.empty(); }));
-        await(() -> checks.get() == 1 && label().getText().equals(DocViewBundle.message("skill.status.release.unavailable")));
-        JBTextArea detection = find(panel.getRootPanel(), "skillCodexDetectionStatus", JBTextArea.class);
-        assertEquals(root.resolve("codex").toString(), detection.getToolTipText());
-        assertFalse("The executable path belongs in the tooltip", detection.getText().contains(root.toString()));
-        assertFalse(Files.exists(root.resolve("project/.agents")));
-        assertFalse(Files.exists(root.resolve("home/.agents/skills")));
-        for (int i = 0; i < 5; i++) { panel.getRootPanel().doLayout(); panel.getRootPanel().repaint(); }
-        PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
-        assertEquals("Layout does not schedule checks", 1, checks.get());
-        JComboBox<?> scope = find(panel.getRootPanel(), "skillScopeSelector", JComboBox.class);
-        scope.setSelectedIndex(1);
-        await(() -> checks.get() == 2 && scope.isEnabled());
-        assertFalse(Files.exists(root.resolve("home/.agents/skills")));
-        assertFalse(Files.exists(root.resolve("project/.agents")));
-        try (var files = Files.walk(root)) {
-            assertTrue("Checks never write install metadata, journals or writer locks", files.noneMatch(p ->
-                    p.getFileName().toString().equals("install.json") || p.getFileName().toString().equals("journal.json")
-                            || p.getFileName().toString().endsWith(".lock")));
-        }
-    }
-
-    public void testSelectingAnotherExecutableAfterAnUnsupportedBuildChecksOnceWithoutInstalling() throws Exception {
-        AtomicInteger checks = new AtomicInteger();
-        String unsupported = "codex-cli 0.0.0-unverified";
-        createPanel(source(indicator -> { checks.incrementAndGet(); return Optional.empty(); }), unsupported);
-        await(() -> label().getText().equals(DocViewBundle.message("skill.status.client.unsupported",
-                unsupported, CodexSkillInstallService.VERIFIED_CLIENT_VERSION)));
-        assertEquals("An unsupported executable must not reach the release source", 0, checks.get());
-
-        Path replacement = root.resolve("selected-codex");
-        writeVersionFixture(replacement, CodexSkillInstallService.VERIFIED_CLIENT_VERSION);
-        TextFieldWithBrowseButton chooser = find(panel.getRootPanel(), "codexExecutableField",
-                TextFieldWithBrowseButton.class);
-        assertNotNull(chooser);
-        assertTrue(chooser.isEnabled());
-        chooser.setText(replacement.toString());
-        await(() -> label().getText().equals(DocViewBundle.message("skill.status.release.unavailable")));
-
-        JBTextArea detection = find(panel.getRootPanel(), "skillCodexDetectionStatus", JBTextArea.class);
-        assertEquals(replacement.toString(), detection.getToolTipText());
-        PlatformTestUtil.waitForAllBackgroundActivityToCalmDown();
-        assertEquals("Replacing the path must start exactly one check", 1, checks.get());
-        assertFalse(Files.exists(root.resolve("project/.agents")));
-        assertFalse(Files.exists(root.resolve("home/.agents")));
-    }
-
-    public void testDisposingDuringAutomaticCheckCancelsAndDropsLateUiResult() throws Exception {
-        AtomicBoolean entered = new AtomicBoolean();
-        AtomicBoolean exited = new AtomicBoolean();
-        createPanel(source(indicator -> {
-            entered.set(true);
-            try { while (true) { indicator.checkCanceled(); java.util.concurrent.locks.LockSupport.parkNanos(1_000_000); } }
-            finally { exited.set(true); }
-        }));
-        await(entered::get);
-        String before = label().getText();
-        panel.dispose();
-        await(exited::get);
-        PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
-        assertTrue(panel.isDisposed());
-        assertEquals("Closed views receive no late status", before, label().getText());
-        assertFalse(Files.exists(root.resolve("project/.agents")));
-    }
-
-    public void testAsyncCheckPreservesPathSelectionUntilTargetChanges() throws Exception {
-        AtomicBoolean entered = new AtomicBoolean();
-        AtomicBoolean release = new AtomicBoolean();
-        createPanel(source(indicator -> {
-            entered.set(true);
-            while (!release.get()) {
-                indicator.checkCanceled();
-                java.util.concurrent.locks.LockSupport.parkNanos(1_000_000);
-            }
-            return Optional.empty();
-        }));
-        try {
-            await(entered::get);
-            JTextField path = find(panel.getRootPanel(), "skillTargetPathField", JTextField.class);
-            String suffix = ".agents/skills/doc-view";
-            path.select(path.getText().length() - suffix.length(), path.getText().length());
-            release.set(true);
-            await(() -> label().getText().equals(DocViewBundle.message("skill.status.release.unavailable")));
-            assertEquals("Background completion must not interrupt copying the path", suffix, path.getSelectedText());
-            find(panel.getRootPanel(), "skillScopeSelector", JComboBox.class).setSelectedIndex(1);
-            assertEquals(root.resolve("home").resolve(suffix).toString(), path.getText());
-            assertNull(path.getSelectedText());
-            assertEquals(0, path.getCaretPosition());
         } finally {
-            release.set(true);
+            super.tearDown();
         }
     }
 
-    public void testProgressNamesTheAutomaticCheckAndCollapsesAfterCompletion() throws Exception {
-        AtomicBoolean release = new AtomicBoolean();
-        AtomicBoolean entered = new AtomicBoolean();
-        createPanel(source(indicator -> {
-            entered.set(true);
-            while (!release.get()) {
-                indicator.checkCanceled();
-                java.util.concurrent.locks.LockSupport.parkNanos(1_000_000);
-            }
-            return Optional.empty();
-        }));
+    public void testOpeningAndChangingPresetChecksLocallyWithoutLaunchingCodex() throws Exception {
+        AtomicInteger candidateLookups = new AtomicInteger();
+        createPanel(() -> { candidateLookups.incrementAndGet(); return List.of(); });
+        JBTextField path = component("skillTargetPathField", JBTextField.class);
+        path.select(0, 8);
+        awaitPrimary("skill.action.install");
+        assertEquals(0, path.getSelectionStart());
+        assertEquals(8, path.getSelectionEnd());
+        Path projectTarget = CodexSkillScope.PROJECT.targetPath(projectRoot);
+        assertEquals(projectTarget.toString(), path.getText());
+        assertFalse(Files.exists(projectTarget));
+        JBTextArea versions = component("skillVersionSummary", JBTextArea.class);
+        assertTrue(versions.isVisible());
+        assertTrue(versions.getText().contains(DocViewBundle.message("skill.version.available",
+                BundledSkillPackage.load().manifest().skillVersion())));
+
+        JComboBox<?> choices = component("skillScopeSelector", JComboBox.class);
+        choices.setSelectedIndex(4);
+        assertFalse(versions.isVisible());
+        awaitPrimary("skill.action.install");
+        Path antigravityTarget = CodexSkillScope.ANTIGRAVITY_USER.targetPath(home);
+        assertEquals(antigravityTarget.toString(), path.getText());
+        assertFalse(Files.exists(antigravityTarget));
+        assertFalse(component("skillCodexDiagnostic", javax.swing.JPanel.class).isVisible());
+        panel.getRootPanel().doLayout();
+        PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
+        assertEquals(0, candidateLookups.get());
+    }
+
+    public void testMissingOptionalCodexAllowsExplicitInstallInBothRanges() throws Exception {
+        AtomicInteger probes = new AtomicInteger();
+        createPanel(() -> { probes.incrementAndGet(); return List.of(); });
+        JButton primary = component("skillPrimaryActionButton", JButton.class);
+        ActionLink diagnostic = component("skillCodexDiagnosticAction", ActionLink.class);
+        ActionLink check = component("skillCheckUpdatesAction", ActionLink.class);
+        JComboBox<?> choices = component("skillScopeSelector", JComboBox.class);
+        byte[] expected = BundledSkillPackage.load().files().get("SKILL.md");
+
+        awaitPrimary("skill.action.install");
+        assertFalse(check.isVisible());
+        diagnostic.doClick();
+        await(() -> diagnosticStatus().getText().equals(DocViewBundle.message("skill.codex.detected.missing")));
+        assertEquals(1, probes.get());
+        assertTrue(primary.isEnabled());
+        assertTrue(component("codexExecutableField", TextFieldWithBrowseButton.class).isEnabled());
+
+        primary.doClick();
+        await(() -> check.isVisible() && check.isEnabled());
+        assertArrayEquals(expected, Files.readAllBytes(CodexSkillScope.PROJECT.targetPath(projectRoot).resolve("SKILL.md")));
+        Path userTarget = CodexSkillScope.USER.targetPath(home);
+        assertFalse(Files.exists(userTarget));
+        choices.setSelectedIndex(1);
+        awaitPrimary("skill.action.install");
+        primary.doClick();
+        await(() -> check.isVisible() && check.isEnabled());
+        assertArrayEquals(expected, Files.readAllBytes(userTarget.resolve("SKILL.md")));
+        assertEquals(1, probes.get());
+    }
+
+    public void testExplicitRestoreMakesOldVersionAvailableForSeparateOfflineUpdate() throws Exception {
+        CodexSkillScope scope = CodexSkillScope.PROJECT;
+        Path target = scope.targetPath(projectRoot);
+        Path body = target.resolve("SKILL.md");
+        byte[] previous = "last complete version".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        Files.createDirectories(target);
+        Files.write(body, previous);
+        SkillInstallMetadataStore store = new SkillInstallMetadataStore(projectRoot, scope, metadataRoot);
+        var before = SkillFixtureFactory.fixture("1.7.0", Map.of("SKILL.md", previous));
+        store.write(SkillInstallMetadata.from(scope, before.manifest(),
+                SkillFixtureFactory.LEGACY_CLIENT, target.toString(), Instant.EPOCH));
+        var after = SkillFixtureFactory.fixture("1.7.1", Map.of("SKILL.md", new byte[]{1}));
         try {
-            await(entered::get);
-            JBTextArea feedback = find(panel.getRootPanel(), "skillOperationFeedbackLabel", JBTextArea.class);
-            assertTrue(feedback.isVisible());
-            assertEquals(DocViewBundle.message("skill.operation.title.check"), feedback.getText());
-            release.set(true);
-            await(() -> label().getText().equals(DocViewBundle.message("skill.status.release.unavailable")));
-            assertFalse(feedback.isVisible());
+            new SkillInstallTransaction(scope, projectRoot, target, store, after.manifest(), after.files(),
+                    "", "1.7.2", new EmptyProgressIndicator(), phase -> {
+                if (phase == SkillInstallTransaction.Phase.OLD_BACKED_UP) throw new AssertionError("interrupted write");
+            }).execute();
+            fail("Expected an interrupted transaction");
+        } catch (AssertionError interrupted) {
+            assertEquals("interrupted write", interrupted.getMessage());
+        }
+
+        createPanel(() -> { throw new AssertionError("Local UI operations must not look for a CLI"); });
+        awaitPrimary("skill.action.restore");
+        assertTrue(Files.exists(store.journalFile()));
+        assertFalse(Files.exists(body));
+        JButton primary = component("skillPrimaryActionButton", JButton.class);
+        primary.doClick();
+        awaitPrimary("skill.action.update");
+        assertArrayEquals(previous, Files.readAllBytes(body));
+        assertFalse(Files.exists(store.journalFile()));
+        primary.doClick();
+        await(() -> component("skillCheckUpdatesAction", ActionLink.class).isEnabled());
+        assertArrayEquals(BundledSkillPackage.load().files().get("SKILL.md"), Files.readAllBytes(body));
+    }
+
+    public void testDisposedPanelIgnoresLateDiagnostic() throws Exception {
+        CountDownLatch probeEntered = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        createPanel(() -> {
+            probeEntered.countDown();
+            try { release.await(10, TimeUnit.SECONDS); }
+            catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); }
+            return List.of();
+        });
+        awaitPrimary("skill.action.install");
+        component("skillCodexDiagnosticAction", ActionLink.class).doClick();
+        try {
+            await(() -> probeEntered.getCount() == 0);
+            JBTextArea status = diagnosticStatus();
+            String running = status.getText();
+            panel.dispose();
+            release.countDown();
+            PlatformTestUtil.waitForAllBackgroundActivityToCalmDown();
+            PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
+            assertEquals(running, status.getText());
         } finally {
-            release.set(true);
+            release.countDown();
         }
     }
 
-    public void testDisposedPanelIsCollectibleWhileRootRemainsExternallyHeld() throws Exception {
-        AtomicInteger checks = new AtomicInteger();
-        createPanel(source(indicator -> { checks.incrementAndGet(); return Optional.empty(); }));
-        await(() -> checks.get() == 1
-                && label().getText().equals(DocViewBundle.message("skill.status.release.unavailable")));
-
-        var externallyHeldRoot = panel.getRootPanel();
-        WeakReference<McpAiSettingsPanel> panelReference = new WeakReference<>(panel);
+    public void testDisposedPanelCanBeCollectedWhileItsSwingRootRemainsHeld() throws Exception {
+        createPanel(List::of);
+        awaitPrimary("skill.action.install");
+        Container externallyHeldRoot = panel.getRootPanel();
+        WeakReference<McpAiSettingsPanel> reference = new WeakReference<>(panel);
         panel.dispose();
         panel = null;
         PlatformTestUtil.waitForAllBackgroundActivityToCalmDown();
         PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
 
-        awaitCollected(panelReference);
-        assertTrue("The test must retain the disposed panel's Swing tree", externallyHeldRoot.getComponentCount() > 0);
+        await(() -> {
+            System.gc();
+            return reference.get() == null;
+        });
+        assertTrue(externallyHeldRoot.getComponentCount() > 0);
         Reference.reachabilityFence(externallyHeldRoot);
     }
 
-    private void createPanel(SkillReleaseSource source) throws Exception {
-        createPanel(source, CodexSkillInstallService.VERIFIED_CLIENT_VERSION);
-    }
-
-    private void createPanel(SkillReleaseSource source, String version) throws Exception {
-        Project actual = getProject();
-        Project project = (Project) Proxy.newProxyInstance(Project.class.getClassLoader(), new Class[]{Project.class},
-                (proxy, method, args) -> method.getName().equals("getBasePath") ? root.resolve("project").toString()
-                        : method.invoke(actual, args));
-        Path cli = root.resolve("codex");
-        writeVersionFixture(cli, version);
-        CodexSkillInstallService service = new CodexSkillInstallService(project, source, root.resolve("metadata"));
-        var constructor = McpAiSettingsPanel.class.getDeclaredConstructor(Project.class, CodexSkillInstallService.class, Supplier.class);
+    private void createPanel(Supplier<List<Path>> candidates) throws Exception {
+        Project real = getProject();
+        Project project = (Project) Proxy.newProxyInstance(Project.class.getClassLoader(), new Class<?>[]{Project.class},
+                (proxy, method, args) -> method.getName().equals("getBasePath") ? projectRoot.toString()
+                        : method.invoke(real, args));
+        var constructor = McpAiSettingsPanel.class.getDeclaredConstructor(Project.class,
+                CodexSkillInstallService.class, Supplier.class);
         constructor.setAccessible(true);
-        panel = constructor.newInstance(project, service, (Supplier<List<Path>>) () -> List.of(cli));
+        panel = constructor.newInstance(project, new CodexSkillInstallService(project, metadataRoot), candidates);
     }
 
-    private static void writeVersionFixture(Path file, String version) throws Exception {
-        Files.writeString(file, "#!/bin/sh\nprintf '%s\\n' '" + version + "'\n");
-        assertTrue(file.toFile().setExecutable(true));
+    private JBTextArea diagnosticStatus() {
+        return component("skillCodexDetectionStatus", JBTextArea.class);
     }
 
-    private interface Lookup { Optional<SkillReleaseSource.Candidate> run(ProgressIndicator indicator); }
-    private SkillReleaseSource source(Lookup lookup) {
-        return new SkillReleaseSource() {
-            @Override public Optional<Candidate> latest(ProgressIndicator indicator) { return lookup.run(indicator); }
-            @Override public byte[] downloadArchive(Candidate candidate, ProgressIndicator indicator) {
-                throw new AssertionError("Automatic checks must never download Skill archives");
-            }
-        };
+    private void awaitPrimary(String key) throws Exception {
+        JButton button = component("skillPrimaryActionButton", JButton.class);
+        await(() -> button.isVisible() && button.isEnabled() && button.getText().equals(DocViewBundle.message(key)));
     }
-    private JBTextArea label() { return find(panel.getRootPanel(), "skillStatusLabel", JBTextArea.class); }
+
     private void await(BooleanSupplier condition) throws Exception {
         long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
         while (System.nanoTime() < end) {
@@ -235,26 +236,22 @@ public final class CodexSkillAutoCheckTest extends LightJavaCodeInsightFixtureTe
             if (condition.getAsBoolean()) return;
             Thread.sleep(15);
         }
-        fail("Background state not reached; " + label().getText());
+        fail("Expected background state did not arrive");
     }
 
-    private void awaitCollected(WeakReference<?> reference) throws Exception {
-        long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
-        while (System.nanoTime() < end) {
-            System.gc();
-            System.runFinalization();
-            PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
-            if (reference.get() == null) return;
-            Thread.sleep(25);
-        }
-        assertNull("A disposed McpAiSettingsPanel remains reachable from its externally held Swing root",
-                reference.get());
+    private <T extends Component> T component(String name, Class<T> type) {
+        T found = find(panel.getRootPanel(), name, type);
+        assertNotNull("Missing settings component " + name, found);
+        return found;
     }
 
     private static <T extends Component> T find(Container parent, String name, Class<T> type) {
         for (Component child : parent.getComponents()) {
             if (name.equals(child.getName()) && type.isInstance(child)) return type.cast(child);
-            if (child instanceof Container nested) { T found = find(nested, name, type); if (found != null) return found; }
+            if (child instanceof Container nested) {
+                T found = find(nested, name, type);
+                if (found != null) return found;
+            }
         }
         return null;
     }

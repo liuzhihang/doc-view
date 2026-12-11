@@ -67,3 +67,20 @@ IntelliJ Platform test framework、测试类、注解桩、fixture 和 golden da
 - **WHEN** 基线测试和构建门禁通过
 - **THEN** Spring、Feign、Dubbo、DTO、模板、上传、导出、设置和 UI 的生产文件保持未修改
 - **AND** Feign、Dubbo、请求体、递归、泛型、集合、Map 和 OpenAPI 3 行为仍由后续独立 change 覆盖
+
+### Requirement: 正确解析声明路由与字段示例
+
+Spring 通用路由 SHALL 取首个显式 HTTP 方法，Feign SHALL 记录类级 path 前缀。Dubbo SHALL 收集所有支持的调用参数。DTO 示例 SHALL 按字段类型识别枚举及接口。
+
+#### Scenario: Spring 或 Feign 声明路径及方法
+- **WHEN** 方法声明 RequestMethod.POST，或 Feign 接口声明 path
+- **THEN** 文档分别显示 POST 或含此前缀的路径
+
+#### Scenario: 多参数 Dubbo 与 DTO 枚举
+- **WHEN** Dubbo 方法声明两个可文档化参数，或 DTO 包含枚举字段
+- **THEN** JSON 示例包含两个参数或代表该字段的有效枚举值
+
+#### Scenario: 两个 Dubbo 对象参数含同名字段
+- **WHEN** Dubbo 方法含多个参数，且两个复杂对象的字段同名
+- **THEN** 分别在各参数名下保留对象字段，标量同样保留各自参数名
+- **AND** 单个复杂对象参数沿用字段平铺格式

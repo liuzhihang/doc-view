@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+## [1.7.3] - 2026-12-12
+
+### Changed
+
+- MCP / AI 可直接安装、更新和恢复插件内置的 Doc View Skill。项目和全局默认使用 `.agents/skills/doc-view`，同时提供 Claude Code 的项目及全局预设和 Antigravity 的全局预设。
+- Codex 发现检查改为可选操作。IDEA 在断网或找不到 Codex CLI 时仍可管理所选目录中的 Skill。
+
+### Fixed
+
+- 工具窗口和目录上传在后台准备文档，YApi 保留嵌套 Schema。平台设置页在当前窗口内跳转，预览可以独立选择同名接口。
+- 修复 Dubbo 多参数示例、Spring HTTP 方法识别、Feign 类路径以及 DTO 枚举字段示例。
+
 ## [1.7.2] - 2026-11-20
 
 ### Changed

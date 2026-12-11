@@ -20,6 +20,7 @@ import com.intellij.psi.PsiModifier;
 import com.intellij.psi.PsiModifierList;
 import com.intellij.psi.PsiParameter;
 import com.intellij.psi.PsiPrimitiveType;
+import com.intellij.psi.PsiReferenceExpression;
 import com.intellij.psi.PsiType;
 import com.intellij.psi.impl.java.stubs.index.JavaAnnotationIndex;
 import com.intellij.psi.javadoc.PsiDocComment;
@@ -136,8 +137,20 @@ public class SpringPsiUtils extends ParamPsiUtils {
             if (annotation == null) {
                 method = GET;
             } else {
-                String value = AnnotationUtil.getStringAttributeValue(annotation, "method");
-                method = value == null ? GET : value;
+                PsiAnnotationMemberValue methodValue = annotation.findAttributeValue("method");
+                if (methodValue instanceof PsiArrayInitializerMemberValue array) {
+                    PsiAnnotationMemberValue[] values = array.getInitializers();
+                    methodValue = values.length == 0 ? null : values[0];
+                }
+                if (methodValue instanceof PsiReferenceExpression reference) {
+                    method = reference.getReferenceName();
+                } else {
+                    String value = AnnotationUtil.getStringAttributeValue(annotation, "method");
+                    method = value == null ? GET : value;
+                }
+                if (StringUtils.isBlank(method)) {
+                    method = GET;
+                }
             }
         } else {
             method = GET;
@@ -180,10 +193,13 @@ public class SpringPsiUtils extends ParamPsiUtils {
      */
     @NotNull
     public static String classPath(PsiClass psiClass) {
-        // controller 路径
-        PsiAnnotation annotation = AnnotationUtil.findAnnotation(psiClass, SpringConstant.REQUEST_MAPPING);
-
-        return path(annotation);
+        String mappingPath = path(AnnotationUtil.findAnnotation(psiClass, SpringConstant.REQUEST_MAPPING));
+        String feignPath = normalizePath(firstDeclaredPath(
+                AnnotationUtil.findAnnotation(psiClass, SpringConstant.FEIGN_CLIENT), "path"));
+        if (StringUtils.isBlank(feignPath)) {
+            return mappingPath;
+        }
+        return StringUtils.isBlank(mappingPath) ? feignPath : feignPath + mappingPath;
     }
 
     /**
@@ -223,20 +239,28 @@ public class SpringPsiUtils extends ParamPsiUtils {
             path = firstDeclaredPath(annotation, "path");
         }
         if (path != null) {
-            if (!path.startsWith("/")) {
-                path = "/" + path;
-            }
-
-            if (path.endsWith("/")) {
-                path = path.substring(0, path.length() - 1);
-            }
-
-            return path;
+            return normalizePath(path);
         }
         return "";
     }
 
+    private static String normalizePath(String path) {
+        if (StringUtils.isBlank(path)) {
+            return "";
+        }
+        if (!path.startsWith("/")) {
+            path = "/" + path;
+        }
+        if (path.endsWith("/")) {
+            path = path.substring(0, path.length() - 1);
+        }
+        return path;
+    }
+
     private static String firstDeclaredPath(PsiAnnotation annotation, String attribute) {
+        if (annotation == null) {
+            return null;
+        }
         PsiAnnotationMemberValue value = annotation.findDeclaredAttributeValue(attribute);
         if (value instanceof PsiArrayInitializerMemberValue array) {
             PsiAnnotationMemberValue[] values = array.getInitializers();

@@ -23,7 +23,8 @@ import java.util.concurrent.TimeUnit;
 
 /** Bounded, isolated probes for the selected Codex executable. */
 final class CodexClientProbe {
-    static final String SUPPORTED_VERSION = "codex-cli 0.169.0-alpha.11.1";
+    private static final java.util.regex.Pattern VERSION_OUTPUT = java.util.regex.Pattern.compile(
+            "codex-cli [0-9]+\\.[0-9]+\\.[0-9]+(?:[-+][A-Za-z0-9.+-]+)?");
     private static final int MAX_VERSION_OUTPUT = 4096;
     private static final int MAX_SERVER_OUTPUT = 1024 * 1024;
     private static final long VERSION_TIMEOUT_MILLIS = 3_000;
@@ -32,14 +33,8 @@ final class CodexClientProbe {
 
     record Discovery(boolean discovered, String discoveredPath) {}
 
-    static boolean isVerifiedHost() {
-        return isVerifiedHost(System.getProperty("os.name", ""), System.getProperty("os.arch", ""));
-    }
-
-    static boolean isVerifiedHost(String osName, String architecture) {
-        String os = osName == null ? "" : osName.toLowerCase(java.util.Locale.ROOT);
-        String arch = architecture == null ? "" : architecture.toLowerCase(java.util.Locale.ROOT);
-        return (os.contains("mac") || os.contains("darwin")) && (arch.equals("aarch64") || arch.equals("arm64"));
+    static boolean isVersionOutput(String value) {
+        return value.length() <= 256 && VERSION_OUTPUT.matcher(value).matches();
     }
 
     String version(Path executable, Path projectRoot, ProgressIndicator indicator) throws IOException {
@@ -55,7 +50,7 @@ final class CodexClientProbe {
                 throw new IOException("Codex --version exited unsuccessfully");
             }
             String value = new String(output, StandardCharsets.UTF_8).strip();
-            if (value.isBlank() || value.length() > MAX_VERSION_OUTPUT - 1 || value.contains("\n")) {
+            if (!isVersionOutput(value)) {
                 throw new IOException("Codex --version returned an invalid response");
             }
             return value;
@@ -196,10 +191,6 @@ final class CodexClientProbe {
         return real;
     }
 
-    private static Process start(List<String> command, Path projectRoot, Path temporaryHome) throws IOException {
-        return start(command, projectRoot, temporaryHome, temporaryHome == null ? null : temporaryHome.resolve("codex-home"));
-    }
-
     private static Process start(List<String> command, Path projectRoot, Path temporaryHome,
                                  Path isolatedCodexHome) throws IOException {
         ProcessBuilder builder = new ProcessBuilder(command);
@@ -211,6 +202,11 @@ final class CodexClientProbe {
         if (temporaryHome != null) {
             environment.put("HOME", temporaryHome.toString());
             environment.put("CODEX_HOME", isolatedCodexHome.toString());
+            if (java.io.File.separatorChar == '\\') {
+                environment.put("USERPROFILE", temporaryHome.toString());
+                String systemRoot = System.getenv("SystemRoot");
+                if (systemRoot != null) environment.put("SystemRoot", systemRoot);
+            }
         }
         environment.put("TMPDIR", System.getProperty("java.io.tmpdir", "/tmp"));
         environment.put("LANG", "en_US.UTF-8");
@@ -293,7 +289,7 @@ final class CodexClientProbe {
         JsonObject client = new JsonObject();
         client.addProperty("name", "doc-view-skill-check");
         client.addProperty("title", "Doc View isolated skill check");
-        client.addProperty("version", SUPPORTED_VERSION);
+        client.addProperty("version", com.liuzhihang.doc.view.DocViewBuildInfo.version());
         JsonObject params = new JsonObject();
         params.add("clientInfo", client);
         JsonObject request = new JsonObject();

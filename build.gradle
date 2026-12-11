@@ -130,6 +130,10 @@ tasks.withType(JavaCompile).configureEach {
 
 def pluginBuildVersion = project.pluginVersion
 tasks.named('processResources') {
+    from('skills/doc-view') {
+        include 'SKILL.md'
+        into 'skills/doc-view'
+    }
     inputs.property('pluginVersion', pluginBuildVersion)
     filesMatching('META-INF/doc-view-build.properties') {
         expand(pluginVersion: pluginBuildVersion)

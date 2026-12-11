@@ -54,11 +54,13 @@ public class CodexClientProbeTest {
     }
 
     @Test
-    public void hostGateMatchesOnlyTheVerifiedMacAppleSiliconPlatform() {
-        assertTrue(CodexClientProbe.isVerifiedHost("Mac OS X", "aarch64"));
-        assertTrue(CodexClientProbe.isVerifiedHost("Darwin", "arm64"));
-        assertFalse(CodexClientProbe.isVerifiedHost("Windows 11", "aarch64"));
-        assertFalse(CodexClientProbe.isVerifiedHost("Mac OS X", "x86_64"));
+    public void acceptsStableAndPrereleaseCodexVersionsWithoutAClientAllowList() {
+        assertTrue(CodexClientProbe.isVersionOutput("codex-cli 0.171.0-alpha.13.2"));
+        assertTrue(CodexClientProbe.isVersionOutput("codex-cli 0.172.0"));
+        assertTrue(CodexClientProbe.isVersionOutput("codex-cli 1.12.3+build.4"));
+        assertFalse(CodexClientProbe.isVersionOutput("codex-cli unknown"));
+        assertFalse(CodexClientProbe.isVersionOutput("other-tool 0.172.0"));
+        assertFalse(CodexClientProbe.isVersionOutput("codex-cli 0.172.0\nextra"));
     }
 
     @Test
@@ -141,7 +143,7 @@ public class CodexClientProbeTest {
                 + writeMarker(homeMarker, "\"$HOME\"")
                 + writeMarker(codexHomeMarker, "\"$CODEX_HOME\"")
                 + "if [ \"$1\" = \"--version\" ]; then printf '%s\\n' '"
-                + CodexClientProbe.SUPPORTED_VERSION + "'; fi\n"
+                + SkillFixtureFactory.LEGACY_CLIENT + "'; fi\n"
                 + "/bin/sleep 60 &\n"
                 + "child=$!\n"
                 + writeMarker(childPidMarker, "\"$child\"")

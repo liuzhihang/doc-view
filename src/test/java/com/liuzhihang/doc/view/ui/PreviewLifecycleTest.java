@@ -259,6 +259,37 @@ public final class PreviewLifecycleTest extends LightJavaCodeInsightFixtureTestC
         assertNull("A failed generation must not expose stale Markdown", fieldValue(form, "currentMarkdownText", String.class));
     }
 
+    public void testDuplicateTitlesUseTheSelectedEntryAndWaitForTheStableEvent() throws Exception {
+        PreviewForm form = createForm();
+        DocView first = new DocView("Same title");
+        DocView second = new DocView("Same title");
+        first.setPsiClass(fixtureClass);
+        second.setPsiClass(fixtureClass);
+        second.setPath("/second");
+
+        EdtTestUtil.runInEdtAndWait(() -> {
+            initializeUi(form);
+            fieldValue(form, "loadRequest", AtomicLong.class).set(1L);
+            invoke(form, "applyDocViewList", new Class<?>[]{List.class, Map.class, long.class},
+                    List.of(first, second), Map.of(first, "First", second, "Second"), 1L);
+            javax.swing.JList<?> rows = fieldValue(form, "catalogList", javax.swing.JList.class);
+            AtomicLong requests = fieldValue(form, "renderRequest", AtomicLong.class);
+            assertEquals(2, rows.getModel().getSize());
+            assertSame(first, fieldValue(form, "currentDocView", DocView.class));
+            long initialRequest = requests.get();
+            rows.getSelectionModel().setValueIsAdjusting(true);
+            rows.setSelectedIndex(1);
+            assertEquals(initialRequest, requests.get());
+            rows.getSelectionModel().setValueIsAdjusting(false);
+            assertEquals(initialRequest + 1, requests.get());
+            assertSame(second, fieldValue(form, "currentDocView", DocView.class));
+
+            JPanel source = fieldValue(form, "previewContentPanel", JPanel.class);
+            Editor editor = fieldValue(form, "markdownEditor", Editor.class);
+            assertSame(editor.getComponent(), source.getComponent(0));
+        });
+    }
+
     public void testEmptyDocumentListReplacesLoadingState() throws Exception {
         PreviewForm form = createForm();
         EdtTestUtil.runInEdtAndWait(() -> {

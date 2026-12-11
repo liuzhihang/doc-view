@@ -104,3 +104,11 @@ YApi 设置页在插件 descriptor 中注册的 ID SHALL 与其 searchable confi
 #### Scenario: 检查 YApi 设置页注册
 - **WHEN** 加载插件 descriptor 并读取 YApi configurable 的搜索 ID
 - **THEN** 两处 ID SHALL 均为 `liuzhihang.api.doc.YApiSettingsConfigurable`
+
+### Requirement: 集成导航复用当前设置窗口
+
+集成入口 SHALL 通过当前 Settings 上下文按平台 ID 切换页面。
+
+#### Scenario: 选择 YApi、ShowDoc 或 YuQue
+- **WHEN** 用户在 Platform Integrations 点击平台入口
+- **THEN** 当前设置窗口选择对应页面，避免叠加模态窗口

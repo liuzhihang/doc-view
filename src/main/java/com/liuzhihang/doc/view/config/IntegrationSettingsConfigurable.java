@@ -1,8 +1,10 @@
 package com.liuzhihang.doc.view.config;
 
+import com.intellij.ide.DataManager;
+import com.intellij.openapi.options.Configurable;
 import com.intellij.openapi.options.ConfigurationException;
 import com.intellij.openapi.options.SearchableConfigurable;
-import com.intellij.openapi.options.ShowSettingsUtil;
+import com.intellij.openapi.options.ex.Settings;
 import com.intellij.openapi.project.Project;
 import com.intellij.ui.ContextHelpLabel;
 import com.intellij.ui.components.JBLabel;
@@ -72,10 +74,15 @@ public final class IntegrationSettingsConfigurable implements SearchableConfigur
     private JButton platformButton(String title, String configurableId) {
         JButton button = new JButton(title);
         button.setName(configurableId.substring(configurableId.lastIndexOf('.') + 1) + "Button");
-        button.addActionListener(event -> ShowSettingsUtil.getInstance().showSettingsDialog(
-                project, configurable -> configurable instanceof SearchableConfigurable searchable
-                        && configurableId.equals(searchable.getId()), configurable -> { }));
+        button.addActionListener(event -> selectPlatform(
+                Settings.KEY.getData(DataManager.getInstance().getDataContext(button)), configurableId));
         return button;
+    }
+
+    private static void selectPlatform(@Nullable Settings settings, String configurableId) {
+        if (settings == null) return;
+        Configurable destination = settings.find(configurableId);
+        if (destination != null) settings.select(destination);
     }
 
     @Override

@@ -47,12 +47,12 @@ final class SkillInstallMetadataStore {
         this.metadataFile = directory.resolve("metadata.json");
         this.lastCheckFile = directory.resolve("last-check.json");
         this.journalFile = directory.resolve("transaction.json");
-        this.lockFile = this.ownerRoot.resolve(".agents/skills/.doc-view-skill-install.lock").normalize();
+        this.lockFile = scope.discoveryRoot(this.ownerRoot).resolve(".doc-view-skill-install.lock");
     }
 
     private static Path defaultStorageRoot(Path ownerRoot, CodexSkillScope scope) {
-        if (scope == CodexSkillScope.USER) {
-            return ownerRoot.resolve(".agents/.doc-view-skill-state");
+        if (scope.isGlobal()) {
+            return scope.globalStateRoot(ownerRoot);
         }
         return Path.of(PathManager.getConfigPath(), "doc-view", "skill-install");
     }
@@ -122,7 +122,11 @@ final class SkillInstallMetadataStore {
     }
 
     static void rejectSymlink(Path path) throws IOException {
-        if (Files.isSymbolicLink(path)) throw new IOException("Unexpected symbolic link in Skill install state");
+        if (Files.isSymbolicLink(path) || Files.exists(path, LinkOption.NOFOLLOW_LINKS)
+                && Files.readAttributes(path, java.nio.file.attribute.BasicFileAttributes.class,
+                        LinkOption.NOFOLLOW_LINKS).isOther()) {
+            throw new IOException("Unexpected link or special file in Skill install state");
+        }
     }
 
     static void rejectPathLinks(Path path) throws IOException {
@@ -130,7 +134,7 @@ final class SkillInstallMetadataStore {
         Path current = absolute.getRoot();
         for (Path part : absolute) {
             current = current.resolve(part);
-            if (Files.isSymbolicLink(current)) throw new IOException("Unexpected symbolic link in Skill install state");
+            rejectSymlink(current);
         }
     }
 

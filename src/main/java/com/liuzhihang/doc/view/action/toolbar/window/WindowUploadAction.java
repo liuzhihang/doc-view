@@ -58,8 +58,10 @@ public class WindowUploadAction extends AbstractToolbarUploadAction {
 
                     @Override
                     public @Nullable PopupStep<?> onChosen(UploadPlatform selectedValue, boolean finalChoice) {
-
-                        DocViewUploadService.getInstance(selectedValue).upload(project, rootNode.docViewList());
+                        prepareAndUpload(project, indicator -> {
+                            indicator.checkCanceled();
+                            return rootNode.docViewList();
+                        }, DocViewUploadService.getInstance(selectedValue));
 
                         return FINAL_CHOICE;
                     }
@@ -67,6 +69,5 @@ public class WindowUploadAction extends AbstractToolbarUploadAction {
 
 
     }
-
 
 }

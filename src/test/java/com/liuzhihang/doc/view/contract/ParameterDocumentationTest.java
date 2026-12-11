@@ -1,5 +1,7 @@
 package com.liuzhihang.doc.view.contract;
 
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import com.intellij.psi.PsiClass;
 import com.intellij.psi.PsiJavaFile;
 import com.intellij.psi.PsiMethod;
@@ -10,6 +12,8 @@ import com.liuzhihang.doc.view.dto.DocViewData;
 import com.liuzhihang.doc.view.service.impl.DubboDocViewServiceImpl;
 import com.liuzhihang.doc.view.utils.CustomPsiCommentUtils;
 import com.liuzhihang.doc.view.utils.DubboPsiUtils;
+import com.liuzhihang.doc.view.utils.GsonFormatUtil;
+import com.liuzhihang.doc.view.utils.ParamPsiUtils;
 
 public final class ParameterDocumentationTest extends LightJavaCodeInsightFixtureTestCase {
     public void testOriginalDubboIssueMultipleParametersKeepDescriptions() {
@@ -72,6 +76,51 @@ public final class ParameterDocumentationTest extends LightJavaCodeInsightFixtur
         Body body = DubboPsiUtils.buildBody(method);
         assertEquals("identifier", body.getChildList().get(0).getDesc());
         assertEquals("", body.getChildList().get(1).getDesc());
+    }
+
+    public void testDubboRequestExampleIncludesAllObjectAndScalarParameters() {
+        PsiMethod method = source("""
+                interface QueryApi {
+                    void query(long page, Filter filter, Criteria criteria, String locale);
+                }
+                class Filter { String status; }
+                class Criteria { String status; }
+                """).findMethodsByName("query", false)[0];
+
+        JsonObject example = JsonParser.parseString(DubboPsiUtils.getReqBodyJson(method)).getAsJsonObject();
+        assertEquals(0, example.get("page").getAsInt());
+        assertEquals("", example.getAsJsonObject("filter").get("status").getAsString());
+        assertEquals("", example.getAsJsonObject("criteria").get("status").getAsString());
+        assertEquals("", example.get("locale").getAsString());
+    }
+
+    public void testSingleDubboObjectParameterKeepsFlatExampleShape() {
+        PsiMethod method = source("""
+                interface QueryApi {
+                    void query(Filter filter);
+                }
+                class Filter { String status; }
+                """).findMethodsByName("query", false)[0];
+
+        JsonObject example = JsonParser.parseString(DubboPsiUtils.getReqBodyJson(method)).getAsJsonObject();
+        assertEquals("", example.get("status").getAsString());
+        assertFalse(example.has("filter"));
+    }
+
+    public void testDtoEnumAndInterfaceFieldsUseFieldTypesForExamples() {
+        PsiClass request = source("""
+                class Request {
+                    State state;
+                    Contract contract;
+                }
+                enum State { READY, FAILED }
+                interface Contract { }
+                """);
+
+        JsonObject example = JsonParser.parseString(GsonFormatUtil.gsonFormat(
+                ParamPsiUtils.getFieldsAndDefaultValue(request, null))).getAsJsonObject();
+        assertEquals("READY", example.get("state").getAsString());
+        assertEquals("", example.get("contract").getAsString());
     }
 
     private PsiClass source(String text) {

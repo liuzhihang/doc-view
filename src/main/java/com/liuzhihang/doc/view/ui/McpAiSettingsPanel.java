@@ -22,6 +22,7 @@ import com.intellij.util.ui.UIUtil;
 import com.intellij.util.text.DateFormatUtil;
 import com.liuzhihang.doc.view.DocViewBundle;
 import com.liuzhihang.doc.view.service.skill.CodexSkillInstallService;
+import com.liuzhihang.doc.view.service.skill.CodexSkillInstallService.CodexDiscovery;
 import com.liuzhihang.doc.view.service.skill.CodexSkillOperationResult;
 import com.liuzhihang.doc.view.service.skill.CodexSkillScope;
 import com.liuzhihang.doc.view.service.skill.CodexSkillStatus;
@@ -45,10 +46,9 @@ import javax.swing.BoxLayout;
 import java.nio.file.Path;
 import java.util.Date;
 import java.util.List;
-import java.util.Optional;
 import java.util.function.Supplier;
 
-/** Compact project settings for installing the supported Codex Skill. */
+/** Project settings for the bundled Agent Skill and optional Codex discovery. */
 public final class McpAiSettingsPanel {
 
     private static final String MCP_SETTINGS_ID = "com.intellij.mcpserver.settings";
@@ -58,7 +58,8 @@ public final class McpAiSettingsPanel {
     private final Supplier<List<Path>> executableCandidates;
     private final JPanel rootPanel = new SettingsRootPanel();
     private final TextFieldWithBrowseButton executableField = new TextFieldWithBrowseButton();
-    private JPanel executableBlock;
+    private final JPanel diagnosticPanel = new JPanel();
+    private final ActionLink diagnoseLink = new ActionLink(DocViewBundle.message("skill.codex.diagnose"));
     private final JBTextArea executableDetectionLabel = new JBTextArea();
     private final JComboBox<ScopeChoice> scopeSelector = new ScopeSelector();
     private final JBTextField targetPathField = new JBTextField();
@@ -75,6 +76,7 @@ public final class McpAiSettingsPanel {
         @Override public void removeUpdate(DocumentEvent event) { executableChanged(); }
         @Override public void changedUpdate(DocumentEvent event) { executableChanged(); }
     };
+    private final ActionListener diagnoseActionListener = event -> runDiagnostic();
     private final ActionListener scopeActionListener = event -> scopeChanged();
     private final ActionListener checkUpdatesActionListener = event -> runOperation(Operation.CHECK);
     private final ActionListener primaryActionListener = event -> runOperation(primaryOperation());
@@ -87,12 +89,8 @@ public final class McpAiSettingsPanel {
     private long detectionGeneration;
     private boolean running;
     private boolean detectingExecutable;
-    private boolean executableDetectionFailed;
     private CodexSkillStatus status;
-    private Path automaticExecutable;
-    private Path validatedExecutable;
-    private CodexSkillScope validatedScope;
-    private boolean executableChooserVisible;
+    private CodexDiscovery discovery;
 
     public McpAiSettingsPanel(@NotNull Project project) {
         this(project, CodexSkillInstallService.getInstance(project), CodexSkillInstallService::codexExecutableCandidates);
@@ -103,17 +101,12 @@ public final class McpAiSettingsPanel {
         this.project = project;
         this.service = service;
         this.executableCandidates = executableCandidates;
-        // A new background check must bind state to this view's actual executable and scope.
         status = unknownStatus(CodexSkillScope.PROJECT);
-        detectingExecutable = true;
-        executableChooserVisible = false;
         buildUi();
-        executableField.setText("");
         renderStatus(status);
-        renderExecutableDetection();
+        renderDiagnostic();
         installListeners();
-        updateActionAvailability();
-        startExecutableDiscovery();
+        runOperation(Operation.CHECK);
     }
 
     public JPanel getRootPanel() {
@@ -145,6 +138,7 @@ public final class McpAiSettingsPanel {
         scopeSelector.removeActionListener(scopeActionListener);
         checkUpdatesLink.removeActionListener(checkUpdatesActionListener);
         primaryActionButton.removeActionListener(primaryActionListener);
+        diagnoseLink.removeActionListener(diagnoseActionListener);
         openMcpSettingsLink.removeActionListener(openMcpSettingsActionListener);
     }
 
@@ -160,36 +154,18 @@ public final class McpAiSettingsPanel {
         addContent(content, skillSection);
         addContent(content, help(DocViewBundle.message("skill.summary"), "skillSummary"));
 
-        executableDetectionLabel.setName("skillCodexDetectionStatus");
-        configureHelpArea(executableDetectionLabel);
-        addContent(content, executableDetectionLabel);
-
-        executableField.setName("codexExecutableField");
-        executableField.getTextField().setColumns(36);
-        executableField.getTextField().setEditable(false);
-        executableField.getAccessibleContext().setAccessibleName(DocViewBundle.message("skill.codex.executable"));
-        executableField.getTextField().getAccessibleContext().setAccessibleName(
-                DocViewBundle.message("skill.codex.executable"));
-        executableField.setToolTipText(DocViewBundle.message("skill.codex.executable.tip"));
-        executableField.setAlignmentX(Component.LEFT_ALIGNMENT);
-        FileChooserDescriptor executableDescriptor = new FileChooserDescriptor(true, false, false, false, false, false)
-                .withTitle(DocViewBundle.message("skill.codex.choose.title"))
-                .withDescription(DocViewBundle.message("skill.codex.choose.description"))
-                .withShowHiddenFiles(true)
-                .withLocalFileSystem();
-        executableDescriptor.setForcedToUseIdeaFileChooser(true);
-        executableField.addBrowseFolderListener(project, executableDescriptor);
-        executableBlock = labeled(DocViewBundle.message("skill.codex.executable"), executableField);
-        executableBlock.setName("skillExecutableBlock");
-        executableBlock.setVisible(executableChooserVisible);
-        addContent(content, executableBlock);
-
         scopeSelector.setName("skillScopeSelector");
         scopeSelector.getAccessibleContext().setAccessibleName(DocViewBundle.message("skill.scope.label"));
         scopeSelector.addItem(new ScopeChoice(CodexSkillScope.PROJECT,
                 DocViewBundle.message("skill.scope.project")));
         scopeSelector.addItem(new ScopeChoice(CodexSkillScope.USER,
                 DocViewBundle.message("skill.scope.global")));
+        scopeSelector.addItem(new ScopeChoice(CodexSkillScope.CLAUDE_PROJECT,
+                DocViewBundle.message("skill.scope.claude.project")));
+        scopeSelector.addItem(new ScopeChoice(CodexSkillScope.CLAUDE_USER,
+                DocViewBundle.message("skill.scope.claude.global")));
+        scopeSelector.addItem(new ScopeChoice(CodexSkillScope.ANTIGRAVITY_USER,
+                DocViewBundle.message("skill.scope.antigravity.global")));
         JPanel scopeBlock = labeled(DocViewBundle.message("skill.scope.label"), scopeSelector);
         scopeBlock.setName("skillScopeBlock");
         addContent(content, scopeBlock);
@@ -249,6 +225,8 @@ public final class McpAiSettingsPanel {
         operationFeedbackLabel.setVisible(false);
         addContent(content, operationFeedbackLabel);
 
+        buildDiagnosticPanel(content);
+
         JPanel mcpSection = section(DocViewBundle.message("skill.mcp.section.title"));
         mcpSection.setName("skillMcpSectionHeader");
         mcpSection.setBorder(JBUI.Borders.emptyTop(8));
@@ -263,6 +241,43 @@ public final class McpAiSettingsPanel {
         mcpActions.add(openMcpSettingsLink);
         addContent(content, mcpActions);
         rootPanel.add(content, BorderLayout.NORTH);
+    }
+
+    private void buildDiagnosticPanel(JPanel content) {
+        diagnosticPanel.setName("skillCodexDiagnostic");
+        diagnosticPanel.setLayout(new BoxLayout(diagnosticPanel, BoxLayout.Y_AXIS));
+        addContent(diagnosticPanel, section(DocViewBundle.message("skill.codex.section")));
+        executableDetectionLabel.setName("skillCodexDetectionStatus");
+        configureHelpArea(executableDetectionLabel);
+        addContent(diagnosticPanel, executableDetectionLabel);
+
+        executableField.setName("codexExecutableField");
+        executableField.getTextField().setColumns(36);
+        executableField.getTextField().setEditable(false);
+        executableField.getAccessibleContext().setAccessibleName(DocViewBundle.message("skill.codex.executable"));
+        executableField.getTextField().getAccessibleContext().setAccessibleName(
+                DocViewBundle.message("skill.codex.executable"));
+        executableField.setToolTipText(DocViewBundle.message("skill.codex.executable.tip"));
+        executableField.setAlignmentX(Component.LEFT_ALIGNMENT);
+        FileChooserDescriptor executableDescriptor = new FileChooserDescriptor(true, false, false, false, false, false)
+                .withTitle(DocViewBundle.message("skill.codex.choose.title"))
+                .withDescription(DocViewBundle.message("skill.codex.choose.description"))
+                .withShowHiddenFiles(true)
+                .withLocalFileSystem();
+        executableDescriptor.setForcedToUseIdeaFileChooser(true);
+        executableField.addBrowseFolderListener(project, executableDescriptor);
+        JPanel executableBlock = labeled(DocViewBundle.message("skill.codex.executable"), executableField);
+        executableBlock.setName("skillExecutableBlock");
+        addContent(diagnosticPanel, executableBlock);
+
+        diagnoseLink.setName("skillCodexDiagnosticAction");
+        diagnoseLink.setToolTipText(DocViewBundle.message("skill.codex.diagnose.tip"));
+        diagnoseLink.getAccessibleContext().setAccessibleName(DocViewBundle.message("skill.codex.diagnose"));
+        diagnoseLink.setAutoHideOnDisable(false);
+        JPanel actions = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, JBUI.scale(4)));
+        actions.add(diagnoseLink);
+        addContent(diagnosticPanel, actions);
+        addContent(content, diagnosticPanel);
     }
 
     private static boolean mcpSettingsAvailable() {
@@ -300,43 +315,46 @@ public final class McpAiSettingsPanel {
         scopeSelector.addActionListener(scopeActionListener);
         checkUpdatesLink.addActionListener(checkUpdatesActionListener);
         primaryActionButton.addActionListener(primaryActionListener);
+        diagnoseLink.addActionListener(diagnoseActionListener);
     }
 
-    private void startExecutableDiscovery() {
+    private void runDiagnostic() {
+        if (disposed || project.isDisposed() || detectingExecutable || !selectedScope().supportsCodexDiscovery()) return;
+        CodexSkillScope scope = selectedScope();
+        Path executable = selectedExecutable();
         long request;
         synchronized (this) {
-            if (disposed || project.isDisposed()) return;
             detectingExecutable = true;
             request = ++detectionGeneration;
         }
-        renderExecutableDetection();
+        renderDiagnostic();
         updateActionAvailability();
-        ProgressManager.getInstance().run(new Task.Backgroundable(project,
-                DocViewBundle.message("skill.operation.title.detect"), true) {
-            private Path candidate;
+        String title = DocViewBundle.message("skill.codex.diagnose");
+        ProgressManager.getInstance().run(new Task.Backgroundable(project, title, true) {
+            private CodexDiscovery result;
 
             @Override
             public void run(@NotNull ProgressIndicator indicator) {
                 if (!registerDetection(request, indicator)) return;
                 indicator.setIndeterminate(true);
-                List<Path> candidates = executableCandidates.get();
                 indicator.checkCanceled();
-                candidate = candidates.isEmpty() ? null : candidates.getFirst();
+                List<Path> candidates = executable == null ? executableCandidates.get() : List.of(executable);
+                result = service.diagnoseCodex(scope, candidates, indicator);
             }
 
             @Override
             public void onSuccess() {
-                completeExecutableDiscovery(request, candidate, false);
+                completeDiagnostic(request, result);
             }
 
             @Override
             public void onCancel() {
-                completeExecutableDiscovery(request, null, false);
+                completeDiagnostic(request, null);
             }
 
             @Override
             public void onThrowable(@NotNull Throwable throwable) {
-                completeExecutableDiscovery(request, null, true);
+                completeDiagnostic(request, new CodexDiscovery(CodexDiscovery.State.FAILED, "", executable));
             }
         });
     }
@@ -350,146 +368,101 @@ public final class McpAiSettingsPanel {
         return true;
     }
 
-    private void completeExecutableDiscovery(long request, Path candidate, boolean failed) {
+    private void completeDiagnostic(long request, CodexDiscovery result) {
         synchronized (this) {
             if (disposed || project.isDisposed() || request != detectionGeneration) return;
             detectionIndicator = null;
             detectingExecutable = false;
-            detectionGeneration++;
         }
-        automaticExecutable = candidate;
-        executableDetectionFailed = failed;
-        executableChooserVisible = candidate == null;
-        if (candidate != null) executableField.setText(candidate.toString());
-        setExecutableChooserVisible(candidate == null);
-        renderExecutableDetection();
+        discovery = result;
+        renderDiagnostic();
         updateActionAvailability();
-        if (candidate != null) runOperation(Operation.CHECK);
+    }
+
+    private void resetDiagnostic() {
+        ProgressIndicator indicator;
+        synchronized (this) {
+            detectionGeneration++;
+            indicator = detectionIndicator;
+            detectionIndicator = null;
+            detectingExecutable = false;
+        }
+        if (indicator != null) indicator.cancel();
+        discovery = null;
+        renderDiagnostic();
     }
 
     private void executableChanged() {
-        Path selected = selectedExecutable();
-        if (validatedExecutable == null || !validatedExecutable.equals(selected)) {
-            validatedExecutable = null;
-            validatedScope = null;
-            renderStatus(unknownStatus(selectedScope()));
-            showOperationFeedback("");
-        }
-        renderExecutableDetection();
+        if (disposed) return;
+        resetDiagnostic();
         updateActionAvailability();
-        if (executableChooserVisible && selected != null && !detectingExecutable && !running) {
-            runOperation(Operation.CHECK);
-        }
     }
 
     private void scopeChanged() {
         if (disposed || running) return;
-        validatedExecutable = null;
-        validatedScope = null;
+        resetDiagnostic();
         renderStatus(unknownStatus(selectedScope()));
-        renderExecutableDetection();
-        showOperationFeedback("");
-        updateActionAvailability();
-        if (!detectingExecutable) runOperation(Operation.CHECK);
+        runOperation(Operation.CHECK);
     }
 
     private void runOperation(@NotNull Operation operation) {
-        Path executable = selectedExecutable();
-        CodexSkillScope operationScope = selectedScope();
-        if (executable == null || disposed || project.isDisposed()) return;
+        CodexSkillScope scope = selectedScope();
         long request = beginOperation();
         if (request < 0) return;
-
-        String title = DocViewBundle.message(operation == Operation.UPDATE && status.state() == CodexSkillStatus.State.RECOVERY_PENDING
-                ? "skill.operation.title.restore" : operation.titleKey);
+        if (operation != Operation.CHECK) resetDiagnostic();
+        String title = DocViewBundle.message(operation.titleKey);
         showOperationFeedback(title);
         updateActionAvailability();
         ProgressManager.getInstance().run(new Task.Backgroundable(project, title, true) {
             private CodexSkillStatus nextStatus;
-            private boolean committedWrite;
+            private boolean restored;
+
             @Override
             public void run(@NotNull ProgressIndicator indicator) {
                 if (!register(request, indicator)) return;
                 indicator.setIndeterminate(true);
                 indicator.checkCanceled();
-                switch (operation) {
-                    case CHECK -> nextStatus = service.checkForUpdates(operationScope, executable, indicator);
-                    case INSTALL -> {
-                        CodexSkillOperationResult result = service.install(operationScope, executable, indicator);
-                        nextStatus = result.status();
-                        committedWrite = result.committed();
-                    }
-                    case UPDATE -> {
-                        CodexSkillOperationResult result = service.update(operationScope, executable, indicator);
-                        nextStatus = result.status();
-                        committedWrite = result.committed();
-                    }
+                if (operation == Operation.CHECK) {
+                    nextStatus = service.checkForUpdates(scope, indicator);
+                    return;
                 }
-                // Each service call returns a terminal status or throws cancellation. A late cancellation
-                // after a committed install must not replace the committed state in the UI.
+                CodexSkillOperationResult result = switch (operation) {
+                    case INSTALL -> service.install(scope, indicator);
+                    case UPDATE -> service.update(scope, indicator);
+                    case RESTORE -> service.restore(scope, indicator);
+                    case CHECK -> throw new IllegalStateException("The local check already returned");
+                };
+                nextStatus = result.status();
+                restored = operation == Operation.RESTORE && result.changedFiles()
+                        && nextStatus.state() != CodexSkillStatus.State.RESTORED_CANCELLED;
             }
 
             @Override
             public void onSuccess() {
-                if (!finishOperation(request)) return;
-                if (nextStatus == null) {
-                    showOperationFeedback(DocViewBundle.message("skill.operation.failed"));
-                    updateActionAvailability();
-                    return;
-                }
-                applyOperationStatus(nextStatus, operation, executable, operationScope);
-                showOperationFeedback("");
-                updateActionAvailability();
+                finish(false);
             }
 
             @Override
             public void onCancel() {
-                finishCancelledOperation(request, nextStatus, committedWrite, operation, executable, operationScope);
+                finish(true);
+            }
+
+            private void finish(boolean cancelled) {
+                if (!finishOperation(request)) return;
+                if (nextStatus != null) {
+                    renderStatus(nextStatus);
+                    showOperationFeedback(restored ? DocViewBundle.message("skill.operation.restored") : "");
+                } else {
+                    showOperationFeedback(DocViewBundle.message(cancelled ? "skill.operation.cancelled" : "skill.operation.failed"));
+                }
+                updateActionAvailability();
             }
 
             @Override
             public void onThrowable(@NotNull Throwable throwable) {
-                if (!finishOperation(request)) return;
-                showOperationFeedback(DocViewBundle.message("skill.operation.failed"));
-                updateActionAvailability();
+                finish(false);
             }
         });
-    }
-
-    private void applyOperationStatus(CodexSkillStatus nextStatus, Operation operation,
-                                     Path executable, CodexSkillScope operationScope) {
-        boolean clientVerified = CodexSkillInstallService.VERIFIED_CLIENT_VERSION.equals(nextStatus.clientVersion());
-        validatedExecutable = clientVerified ? executable : null;
-        validatedScope = clientVerified ? operationScope : null;
-        if (clientVerified) {
-            automaticExecutable = executable;
-            setExecutableChooserVisible(false);
-        } else if (operation == Operation.CHECK
-                && (nextStatus.state() == CodexSkillStatus.State.CLIENT_UNSUPPORTED
-                || (nextStatus.state() == CodexSkillStatus.State.ERROR
-                && nextStatus.clientVersion().isBlank()))) {
-            setExecutableChooserVisible(true);
-            if (executable != null && !executable.toString().equals(executableField.getText())) {
-                executableField.setText(executable.toString());
-            }
-        }
-        renderStatus(nextStatus);
-        renderExecutableDetection();
-    }
-
-    private void finishCancelledOperation(long request, CodexSkillStatus completedStatus, boolean committedWrite,
-                                         Operation operation, Path executable, CodexSkillScope operationScope) {
-        if (!finishOperation(request)) return;
-        if (completedStatus == null) {
-            showOperationFeedback(DocViewBundle.message("skill.operation.cancelled"));
-        } else {
-            applyOperationStatus(completedStatus, operation, executable, operationScope);
-            // A completed status is authoritative. In particular, committedWrite is set only after the
-            // transaction and Codex discovery both succeed, so a late cancellation cannot hide success.
-            showOperationFeedback(committedWrite && completedStatus.state() != CodexSkillStatus.State.CURRENT
-                    ? DocViewBundle.message("skill.operation.failed") : "");
-        }
-        updateActionAvailability();
     }
 
     private synchronized long beginOperation() {
@@ -520,58 +493,45 @@ public final class McpAiSettingsPanel {
     }
 
     private void updateActionAvailability() {
-        Path executable = selectedExecutable();
-        boolean hasExecutable = executable != null;
-        boolean current = !running && validatedExecutable != null && validatedExecutable.equals(executable)
-                && validatedScope == selectedScope();
-        scopeSelector.setEnabled(!running && !disposed);
-        executableField.setEnabled(executableChooserVisible && !running && !detectingExecutable && !disposed);
-        checkUpdatesLink.setEnabled(!running && !detectingExecutable && !disposed && hasExecutable);
-        primaryActionButton.setEnabled(current && !disposed
-                && (primaryOperation() == Operation.UPDATE ? status.canUpdate() : status.canInstall()));
+        boolean ready = !running && !disposed;
+        scopeSelector.setEnabled(ready);
+        executableField.setEnabled(!detectingExecutable && !disposed);
+        diagnoseLink.setEnabled(ready && !detectingExecutable && selectedScope().supportsCodexDiscovery());
+        checkUpdatesLink.setEnabled(ready);
+        Operation operation = primaryOperation();
+        primaryActionButton.setEnabled(ready && operation != Operation.CHECK);
         updatePrimaryActionPresentation();
-        boolean writeAction = status.canInstall() || status.canUpdate();
-        primaryActionButton.setVisible(writeAction);
-        checkUpdatesLink.setVisible(!writeAction);
-        rootPanel.revalidate();
-        rootPanel.repaint();
-    }
-
-    private void setExecutableChooserVisible(boolean visible) {
-        executableChooserVisible = visible;
-        if (executableBlock != null) executableBlock.setVisible(visible);
+        primaryActionButton.setVisible(operation != Operation.CHECK);
+        checkUpdatesLink.setVisible(operation == Operation.CHECK);
         rootPanel.revalidate();
         rootPanel.repaint();
     }
 
     private Operation primaryOperation() {
         return switch (status.state()) {
-            case CURRENT, UPDATE_AVAILABLE, MODIFIED_CONFLICT, INCOMPATIBLE, RECOVERY_PENDING -> Operation.UPDATE;
-            default -> Operation.INSTALL;
+            case NOT_INSTALLED -> Operation.INSTALL;
+            case UPDATE_AVAILABLE -> Operation.UPDATE;
+            case RECOVERY_PENDING -> Operation.RESTORE;
+            default -> Operation.CHECK;
         };
     }
 
     private void updatePrimaryActionPresentation() {
-        Operation operation = primaryOperation();
-        String key = status.state() == CodexSkillStatus.State.RECOVERY_PENDING ? "skill.action.restore"
-                : operation == Operation.UPDATE ? "skill.action.update" : "skill.action.install";
-        String tipKey = status.state() == CodexSkillStatus.State.RECOVERY_PENDING ? "skill.action.restore.tip"
-                : operation == Operation.UPDATE ? "skill.action.update.tip" : "skill.action.install.tip";
+        String key = switch (primaryOperation()) {
+            case RESTORE -> "skill.action.restore";
+            case UPDATE -> "skill.action.update";
+            default -> "skill.action.install";
+        };
         String label = DocViewBundle.message(key);
         primaryActionButton.setText(label);
-        primaryActionButton.setToolTipText(DocViewBundle.message(tipKey));
+        primaryActionButton.setToolTipText(DocViewBundle.message(key + ".tip"));
         primaryActionButton.getAccessibleContext().setAccessibleName(label);
     }
 
     private Path selectedExecutable() {
-        if (!executableChooserVisible) return automaticExecutable;
         String text = executableField.getText().trim();
         if (text.isEmpty()) return null;
-        try {
-            return Path.of(text).toAbsolutePath().normalize();
-        } catch (RuntimeException invalidPath) {
-            return null;
-        }
+        return Path.of(text);
     }
 
     private void renderStatus(CodexSkillStatus current) {
@@ -584,9 +544,7 @@ public final class McpAiSettingsPanel {
         }
         java.util.List<String> knownVersions = new java.util.ArrayList<>(2);
         addKnownVersion(knownVersions, "skill.version.installed", current.installedVersion());
-        String releaseLabel = current.state() == CodexSkillStatus.State.OFFLINE
-                ? "skill.version.last.seen" : "skill.version.available";
-        addKnownVersion(knownVersions, releaseLabel, current.availableVersion());
+        addKnownVersion(knownVersions, "skill.version.available", current.availableVersion());
         versionSummaryLabel.setText(String.join(" · ", knownVersions));
         versionSummaryLabel.setVisible(!knownVersions.isEmpty());
         statusLabel.setText(localizedStatusMessage(current));
@@ -606,33 +564,26 @@ public final class McpAiSettingsPanel {
         if (value != null && !value.isBlank()) versions.add(DocViewBundle.message(messageKey, value));
     }
 
-    private void renderExecutableDetection() {
+    private void renderDiagnostic() {
+        diagnosticPanel.setVisible(selectedScope().supportsCodexDiscovery());
+        String text;
         if (detectingExecutable) {
-            executableDetectionLabel.setText(DocViewBundle.message("skill.codex.detected.searching"));
-            executableDetectionLabel.setToolTipText(null);
-            return;
-        }
-        Path executable = selectedExecutable();
-        if (executable == null) {
-            executableDetectionLabel.setText(DocViewBundle.message(executableDetectionFailed
-                    ? "skill.codex.detected.failed" : "skill.codex.detected.missing"));
-            executableDetectionLabel.setToolTipText(null);
-            return;
-        }
-        executableDetectionLabel.setToolTipText(executable.toString());
-        if (validatedExecutable != null && validatedExecutable.equals(executable)
-                && validatedScope == selectedScope()) {
-            executableDetectionLabel.setText(DocViewBundle.message("skill.codex.detected.verified",
-                    versionValue(status.clientVersion())));
-        } else if (status.state() == CodexSkillStatus.State.PLATFORM_UNSUPPORTED) {
-            executableDetectionLabel.setText(DocViewBundle.message("skill.codex.detected.platform.unsupported"));
-        } else if (status.state() == CodexSkillStatus.State.CLIENT_UNSUPPORTED) {
-            executableDetectionLabel.setText(DocViewBundle.message("skill.codex.detected.unsupported"));
-        } else if (status.state() == CodexSkillStatus.State.ERROR && status.clientVersion().isBlank()) {
-            executableDetectionLabel.setText(DocViewBundle.message("skill.codex.detected.failed"));
+            text = DocViewBundle.message("skill.codex.detected.searching");
+        } else if (discovery == null) {
+            text = DocViewBundle.message("skill.codex.detected.pending");
         } else {
-            executableDetectionLabel.setText(DocViewBundle.message("skill.codex.detected.pending"));
+            String key = switch (discovery.state()) {
+                case MISSING -> "skill.codex.detected.missing";
+                case FAILED -> "skill.codex.detected.failed";
+                case VERSION_ONLY -> "skill.codex.detected.version";
+                case DISCOVERED -> "skill.codex.detected.verified";
+                case NOT_DISCOVERED -> "skill.codex.detected.not.discovered";
+            };
+            text = DocViewBundle.message(key, versionValue(discovery.version()));
         }
+        executableDetectionLabel.setText(text);
+        executableDetectionLabel.setToolTipText(discovery != null && discovery.executable() != null
+                ? discovery.executable().toString() : null);
     }
 
     private CodexSkillScope selectedScope() {
@@ -641,16 +592,12 @@ public final class McpAiSettingsPanel {
     }
 
     private CodexSkillStatus unknownStatus(CodexSkillScope scope) {
-        return new CodexSkillStatus(CodexSkillStatus.State.UNKNOWN, "", "",
-                CodexSkillInstallService.targetPath(project, scope), "", "", false, false, scope);
+        return CodexSkillStatus.unknown(scope, CodexSkillInstallService.targetPath(project, scope));
     }
 
     private static String localizedStatusMessage(CodexSkillStatus current) {
         return switch (current.state()) {
             case UNKNOWN -> DocViewBundle.message("skill.status.unknown");
-            case PLATFORM_UNSUPPORTED -> DocViewBundle.message("skill.status.platform.unsupported");
-            case CLIENT_UNSUPPORTED -> DocViewBundle.message("skill.status.client.unsupported",
-                    versionValue(current.clientVersion()), CodexSkillInstallService.VERIFIED_CLIENT_VERSION);
             case UNSUPPORTED_SCOPE -> DocViewBundle.message("skill.status.scope.unsupported");
             case NOT_INSTALLED -> DocViewBundle.message("skill.status.not.installed");
             case CURRENT -> DocViewBundle.message("skill.status.current", versionValue(current.installedVersion()));
@@ -658,11 +605,8 @@ public final class McpAiSettingsPanel {
                     versionValue(current.availableVersion()));
             case UNMANAGED_CONFLICT -> DocViewBundle.message("skill.status.unmanaged.conflict");
             case MODIFIED_CONFLICT -> DocViewBundle.message("skill.status.modified.conflict");
-            case INCOMPATIBLE -> DocViewBundle.message("skill.status.incompatible",
-                    versionValue(current.installedVersion()));
-            case NO_COMPATIBLE_RELEASE -> DocViewBundle.message("skill.status.release.unavailable");
-            case OFFLINE -> DocViewBundle.message("skill.status.offline");
             case RECOVERY_PENDING -> DocViewBundle.message("skill.status.recovery.pending");
+            case RECOVERY_BLOCKED -> DocViewBundle.message("skill.status.recovery.blocked");
             case RESTORED_CANCELLED -> DocViewBundle.message("skill.status.restored.cancelled");
             case ERROR -> DocViewBundle.message("skill.status.error");
         };
@@ -724,7 +668,8 @@ public final class McpAiSettingsPanel {
     private enum Operation {
         CHECK("skill.operation.title.check"),
         INSTALL("skill.operation.title.install"),
-        UPDATE("skill.operation.title.update");
+        UPDATE("skill.operation.title.update"),
+        RESTORE("skill.operation.title.restore");
 
         private final String titleKey;
 

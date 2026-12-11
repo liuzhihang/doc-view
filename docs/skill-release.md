@@ -37,39 +37,46 @@ archive内仅有 `doc-view/SKILL.md`，大小2,514 bytes；ZIP SHA-256为 `f0f50
 
 ## 两种安装范围的验收
 
-每个测试使用独立临时根目录，避免读写真实个人Skill目录：
-
-| 范围 | 验收根 | 自动计算的目标 |
+| 范围 | 验收根 | 默认 Codex 目标 |
 | --- | --- | --- |
 | 当前项目 | 隔离的临时项目目录 | `<project>/.agents/skills/doc-view` |
-| 全局 | 隔离的临时HOME | `<HOME>/.agents/skills/doc-view` |
+| 用户级 | 隔离的临时 HOME | `<HOME>/.agents/skills/doc-view` |
 
-对每个范围分别执行相同场景，并记录CLI build、项目cwd、显示目标路径、操作状态及目标/安装metadata/最近检查状态/journal/备份的前后hash。明确区分Check for Updates 唯一允许更新的最近检查状态与安装记录、目标Skill和writer lock。测试客户端必须是已验证的精确Codex build，并用真实发现接口核对安装后的`name=doc-view`、scope和`SKILL.md`路径。Project与Global可同时存在同名Skill；不可据此推断Codex对模型提示的优先级。
+### 当前未发布实现：Phase 1 / Change 1
 
-1. **首次安装**：目标不存在。明确点击安装后，archive通过完整manifest校验，再写入所选路径和独立metadata；客户端发现精确文件。另一范围不变。
-2. **更新**：先用合法的旧版本安装与metadata创建基线，再安装较新候选。确认新文件和metadata提交，备份只在新版本验证通过后清理；另一范围hash不变。
-3. **用户修改保护**：修改已管理文件，再检查更新。显示冲突，不替换/删除任何目标文件；保留完整原始hash。另覆盖预先存在但无Doc View metadata的目录。
-4. **下载或暂存取消**：通过可控测试源在下载、展开或staging阶段阻塞，触发取消；确认任务最终状态只报告一次、staging已清理、目标与metadata未变。不要用取消一个已立即完成的操作代替在途取消。
-5. **替换阶段故障/恢复**：用故障注入分别覆盖旧目录备份rename失败、新目录rename失败、metadata提交失败和进程中断留下journal。重启服务后先恢复旧的完整可用版本，清理仅本次创建的暂存/备份；目标不得长期缺失或留下半成品。记录两次rename间目标可能短暂不存在这一已知窗口。
-6. **离线及重试**：更新检查离线时保留原版文件、metadata和最近成功检查时间；连通性恢复后再次检查应恢复可用状态。离线缓存不能被报告为最新。
+从插件 1.7.3 起，支持以下内置 Skill 流程。检查、安装和更新读取插件 JAR 中的 `skills/doc-view/SKILL.md`，恢复使用本地事务记录和备份。四种文件操作均可离线完成，Codex CLI 仅用于可选发现检查。检查只更新隔离状态目录中的最近检查时间；安装与更新写入所选目录及独立安装记录。恢复只恢复最近一次事务留下的完整状态；恢复后如需安装新版，可再单独触发更新。
 
-Project和Global各自完成安装、更新、用户修改冲突、在途取消、阶段故障恢复、离线保留和客户端发现后，才满足两范围事务验收。单测或注入测试源不替代官方GitHub下载和最终隔离IDEA原生安装；要分别标注已验证的边界。
+默认 Codex 项目级和用户级目标使用共享 Agent Skills 的 `.agents/skills/doc-view`。可选客户端预设使用 Claude Code 的 `.claude/skills/doc-view`（项目级/用户级）和 Antigravity 的 `.gemini/config/skills/doc-view`（用户级）。这些是安装目标；客户端能否自动发现仍由各自官方目录规则决定。当前 opt-in 测试覆盖 Codex 的 Project/User 两范围，不覆盖 Claude Code 或 Antigravity 的原生发现。
 
-## 重跑隔离服务与进程恢复验收
+Codex 诊断由用户显式触发，候选程序由调用方提供。诊断读取 `codex --version`，并在 Skill 已安装时调用本地 `app-server --stdio` 的 `skills/list` 核对名称、范围和精确文件路径。它不参与本地检查、安装、更新或恢复的准入；缺少 CLI、诊断失败或目录未被发现都不会阻断这些文件操作。Change 1 不再锁定某个精确 Codex build 或操作系统架构。
 
-生产Gradle配置不默认运行外部CLI。准备本地候选后，使用Java25和显式opt-in脚本运行：
+当前隔离验收关注以下行为：
 
-```bash
+1. **本地检查与首次安装**：未安装时检查只写最近检查状态；显式安装把 JAR 内置文件写入选定范围，并记录 bundled 来源与精确文件摘要。
+2. **更新**：在隔离目标中以本地旧版文件和合法 metadata 建立基线，再通过生产服务更新到当前内置文件；不访问网络。
+3. **用户修改保护**：修改已管理的 `SKILL.md` 后，检查返回冲突，更新不覆盖用户内容，另一范围保持不变。
+4. **进程崩溃恢复**：两个 Codex 范围分别在 READY、OLD_BACKED_UP、NEW_IN_PLACE 阶段由独立 JVM 执行 `Runtime.halt`；父进程通过生产 `restore` API 恢复并核对旧版文件、metadata 与事务清理。
+5. **可选真实客户端诊断**：对两个已安装范围调用显式诊断，要求 Codex 数字版本线为 `0.171.0` 或更高，并由 `skills/list` 找到对应文件。
+
+过去通过外部 release source 测试的 archive 下载、离线重试与发布资产核验属于旧流程历史；其包格式工具、SHA-256 资料和各版本验收记录仍保留在本文下方。它们不属于当前内置来源 opt-in 套件的验证范围。
+
+## 重跑内置 Skill 与进程恢复 opt-in 验收
+
+使用当前源码编译的测试类和 Java 25 显式运行。`DOC_VIEW_ACCEPTANCE_CODEX` 必须指向可执行文件的绝对路径；真实客户端需为 Codex CLI `0.171.0` 或更高版本，预发布后缀按数字版本部分判定。此命令不再读取外部 manifest 或 archive：
+
+~~~bash
 env \
-  DOC_VIEW_ACCEPTANCE_OUTPUT="$PWD/build/skill-acceptance-2026-11-13/real-client" \
-  DOC_VIEW_ACCEPTANCE_CODEX="/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex" \
-  DOC_VIEW_ACCEPTANCE_MANIFEST="$PWD/build/skill-acceptance-2026-11-13/package/artifacts/doc-view-skill-1.7.0.manifest.json" \
-  DOC_VIEW_ACCEPTANCE_ARCHIVE="$PWD/build/skill-acceptance-2026-11-13/package/artifacts/doc-view-skill-1.7.0.zip" \
+  DOC_VIEW_ACCEPTANCE_OUTPUT="$PWD/build/skill-acceptance-current/bundled-client" \
+  DOC_VIEW_ACCEPTANCE_CODEX="/absolute/path/to/codex" \
   ./gradlew test -I tools/doc-view-skill/acceptance.init.gradle \
     --tests '*CodexSkillReleaseAcceptanceTest' --rerun-tasks --no-build-cache --no-parallel
-```
+~~~
 
-测试将Project、用户home、metadata、CLI进程配置及崩溃子JVM限制在新建的测试目录。`real-codex-lifecycle.json`记录16个场景，`jvm-crash-recovery.json`记录6次独立JVM退出恢复。文件事务由生产服务执行，网络源被明确替换为本地候选；此命令不发布、不安装到普通用户目录，不启动普通IDEA或Junie。[本轮验收记录](../openspec/changes/archive/2026-11-20-doc-view-client-skill/verification-2026-11-13-release.md)保留失败轮次和测试边界。
+`real-codex-lifecycle.json` 记录两个 Codex 范围各自的本地检查、显式版本诊断、内置首次安装、更新后真实 `skills/list` 发现和用户修改保护（共 10 条场景记录）。`jvm-crash-recovery.json` 记录两范围各三个崩溃阶段及生产恢复 API 的结果（共 6 个独立子 JVM）。测试的项目、metadata 与 `CODEX_HOME` 均使用临时目录，无 GitHub 发行源调用。
+
+Windows 上的真实全局发现使用系统账户配置文件。请在一次性 Windows 用户或全新托管 runner 上运行，并将 `DOC_VIEW_ACCEPTANCE_WINDOWS_PROFILE` 设为当前账户的原生完整目录。测试拒绝已有 `.agents` 的账户。该测试会在一次性账户根目录中写入测试 Skill；进程崩溃恢复仍使用单独的临时目录。
+
+GitHub 正式 release 资产的可重复打包、manifest 与 archive 校验仍使用本文前面的 `package_skill.py` 工具说明；保留该流程便于核验历史发行物，但当前设置页的安装、更新和恢复不再下载这些资产。
 
 ## 正式发布边界
 
@@ -79,7 +86,7 @@ Skill正式发布还依赖`doc-view-mcp-tools`的发布范围取消与项目生�
 
 [GitHub v1.7.0](https://github.com/liuzhihang/doc-view/releases/tag/v1.7.0) 保留插件 ZIP、Skill ZIP 和 manifest，绑定源码 commit `1612cdc3ac62323c04fca0301843a0a0be5e8f0c`。ZIP 正文与前述本地候选相同；GitHub 资产字节已回读。Release 目前标记为 prerelease 且非 Latest，生产下载器只读取稳定版，因此不会将它作为可安装的最新 Skill。manifest 指纹为 `sha256:400aacb3bc373117e01288d995be7969d3e962c2ace58880a4a1775752ec2a17`，SHA-256 为 `d1d1865697720f25c0069adb080fa6b889ed986dedbe0d4133ae0a63a070d17b`。IDEA 原生安装、更新及恢复状态见[1.7.0验收记录](release-1.7.0.md)和[1.7.1补丁记录](release-1.7.1.md)。
 
-## 当前稳定版 1.7.1
+## 1.7.1 稳定版历史
 
 [GitHub v1.7.1](https://github.com/liuzhihang/doc-view/releases/tag/v1.7.1) 已正式发布，tag commit 为 `0894d9e427827a49eb3e2142bc674c8a5941fc83`。Skill ZIP SHA-256 为 `f0f50211f7492167f99f391d0e740c4880bf69146d2989d6342b6267333955f9`，manifest SHA-256 为 `6292b59596c11394c00374da20c12e7c3db76e6e62511ce6deb22b21d7da9828`；manifest 绑定 contract version 1、指纹 `sha256:400aacb3bc373117e01288d995be7969d3e962c2ace58880a4a1775752ec2a17` 和插件范围 `[1.7.1, 2.0.0)`。官方附件均已下载回读；正文 ZIP 与旧版相同不代表 manifest 或发布身份相同。
 

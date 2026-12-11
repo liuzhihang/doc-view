@@ -18,8 +18,9 @@ import java.util.Locale;
 import java.util.Set;
 import java.util.regex.Pattern;
 
-/** Strict parser and compatibility validator for the detached official Skill manifest. */
+/** File inventory and compatibility data for a Doc View Skill package. */
 final class SkillReleaseManifest {
+    static final String BUNDLED_SOURCE = "bundled";
     static final String REPOSITORY = "liuzhihang/doc-view";
     static final String SOURCE_PATH = "skills/doc-view/";
     static final String ARCHIVE_ROOT = "doc-view/";
@@ -59,6 +60,24 @@ final class SkillReleaseManifest {
         this.maximumPluginVersionExclusive = maximumPluginVersionExclusive;
         this.files = List.copyOf(files);
         this.archive = archive;
+    }
+
+    static SkillReleaseManifest bundled(String pluginVersion, String path, byte[] content, byte[] contract)
+            throws IOException {
+        String version = baseVersion(pluginVersion);
+        FileRecord file = new FileRecord(path, content.length, sha256(content));
+        return new SkillReleaseManifest(version, BUNDLED_SOURCE, "", TOOL_CONTRACT_VERSION,
+                "sha256:" + sha256(contract), "", "", List.of(file), null);
+    }
+
+    boolean canReplace(SkillInstallMetadata installed) throws IOException {
+        int comparison = compareVersion(skillVersion, installed.skillVersion());
+        return comparison > 0 || comparison == 0 && BUNDLED_SOURCE.equals(releaseTag)
+                && (!files.equals(installed.files()) || !toolContractFingerprint.equals(installed.toolContractFingerprint()));
+    }
+
+    static boolean isStableVersion(String version) {
+        return STABLE_VERSION.matcher(version).matches();
     }
 
     static SkillReleaseManifest parse(byte[] jsonBytes) throws IOException {
@@ -152,10 +171,11 @@ final class SkillReleaseManifest {
         if (!localFingerprint.equals(toolContractFingerprint)) {
             throw new IOException("Skill manifest MCP tool contract fingerprint does not match this plugin");
         }
-        if (pluginVersion == null || !VERSION.matcher(pluginVersion).matches()) {
-            throw new IOException("Current Doc View plugin version cannot be verified");
+        String normalized = baseVersion(pluginVersion);
+        if (BUNDLED_SOURCE.equals(releaseTag)) {
+            if (!skillVersion.equals(normalized)) throw new IOException("The bundled Skill version does not match the plugin");
+            return;
         }
-        String normalized = pluginVersion.split("-", 2)[0];
         if (compareVersion(normalized, minimumPluginVersion) < 0
                 || compareVersion(normalized, maximumPluginVersionExclusive) >= 0) {
             throw new IOException("Skill manifest does not support this Doc View plugin version");
@@ -176,7 +196,9 @@ final class SkillReleaseManifest {
         try (InputStream input = SkillReleaseManifest.class.getResourceAsStream("/mcp/tool-contracts.json")) {
             if (input == null) throw new IOException("Doc View MCP tool contract is unavailable");
             byte[] bytes = input.readNBytes(2 * 1024 * 1024 + 1);
-            if (bytes.length > 2 * 1024 * 1024) throw new IOException("Doc View MCP tool contract exceeds its size limit");
+            if (bytes.length == 0 || bytes.length > 2 * 1024 * 1024) {
+                throw new IOException("Doc View MCP tool contract is empty or exceeds its size limit");
+            }
             return bytes;
         }
     }
@@ -187,6 +209,13 @@ final class SkillReleaseManifest {
         } catch (NoSuchAlgorithmException impossible) {
             throw new IOException("SHA-256 is unavailable", impossible);
         }
+    }
+
+    private static String baseVersion(String pluginVersion) throws IOException {
+        if (pluginVersion == null || !VERSION.matcher(pluginVersion).matches()) {
+            throw new IOException("Current Doc View plugin version cannot be verified");
+        }
+        return pluginVersion.split("-", 2)[0];
     }
 
     static int compareVersion(String left, String right) throws IOException {

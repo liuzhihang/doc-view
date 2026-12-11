@@ -71,14 +71,11 @@ import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Vector;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
-import java.util.HashMap;
-import java.util.stream.Collectors;
 
 /**
  * 文档预览界面 UI
@@ -195,17 +192,14 @@ public class PreviewForm implements Disposable {
     private List<DocView> docViewList;
 
     /**
-     * 文档 Map
-     */
-    private Map<String, DocView> docViewMap;
-
-    /**
      * Class names captured with read access while loading the list.
      */
     private Map<DocView, String> docViewQualifiedNames = Map.of();
     private Map<DocView, String> docViewClassNames = Map.of();
 
-    private final Map<String, String> markdownCache = new HashMap<>();
+    private final Map<DocView, CachedMarkdown> markdownCache = new IdentityHashMap<>();
+
+    private record CachedMarkdown(String version, String text) {}
     private final AtomicLong renderRequest = new AtomicLong();
     private final AtomicLong loadRequest = new AtomicLong();
     private long previewHtmlRequest;
@@ -334,7 +328,6 @@ public class PreviewForm implements Disposable {
         currentMarkdownText = null;
         currentDocView = null;
         docViewList = null;
-        docViewMap = null;
         docViewQualifiedNames = Map.of();
         docViewClassNames = Map.of();
     }
@@ -416,6 +409,17 @@ public class PreviewForm implements Disposable {
 
         catalogPane.setBorder(JBUI.Borders.emptyLeft(5));
         catalogList.setBorder(JBUI.Borders.empty());
+        catalogList.setSelectionMode(javax.swing.ListSelectionModel.SINGLE_SELECTION);
+        catalogList.addListSelectionListener(event -> {
+            if (event.getValueIsAdjusting() || docViewList == null) return;
+            int selectedIndex = catalogList.getSelectedIndex();
+            if (selectedIndex < 0 || selectedIndex >= docViewList.size()) return;
+            DocView selected = docViewList.get(selectedIndex);
+            if (selected == currentDocView) return;
+            currentDocView = selected;
+            docNameLabel.setText(docViewQualifiedNames.get(selected));
+            renderMarkdown(selected);
+        });
         catalogList.setBackground(UIUtil.getTextFieldBackground());
 
         // 目录面板操作栏
@@ -509,7 +513,7 @@ public class PreviewForm implements Disposable {
     private void choosePreviewPanel() {
         JComponent content = previewIsHtml.get()
                 ? markdownHtmlPanel.getComponent()
-                : ScrollPaneFactory.createScrollPane(markdownEditor.getComponent());
+                : markdownEditor.getComponent();
         previewContentPanel.removeAll();
         previewContentPanel.add(content, BorderLayout.CENTER);
         previewContentPanel.revalidate();
@@ -829,27 +833,8 @@ public class PreviewForm implements Disposable {
         docViewList = List.copyOf(loadedDocViewList);
         docViewQualifiedNames = Collections.unmodifiableMap(new IdentityHashMap<>(qualifiedNames));
 
-        docViewMap = docViewList.stream().collect(Collectors.toMap(DocView::getName, docView -> docView));
-
-        Vector<String> nameVector = docViewList.stream().map(DocView::getName).collect(Collectors.toCollection(Vector::new));
-
-        catalogList.setListData(nameVector);
-
-        catalogList.addListSelectionListener(catalog -> {
-
-            String selectedValue = catalogList.getSelectedValue();
-
-            currentDocView = docViewMap.get(selectedValue);
-
-            if (currentDocView == null) {
-                return;
-            }
-
-            docNameLabel.setText(docViewQualifiedNames.get(currentDocView));
-
-            renderMarkdown(currentDocView);
-
-        });
+        markdownCache.clear();
+        catalogList.setListData(docViewList.stream().map(DocView::getName).toArray(String[]::new));
 
         // 默认选择第一个
         if (!docViewList.isEmpty()) {
@@ -869,8 +854,9 @@ public class PreviewForm implements Disposable {
         currentMarkdownText = null;
         showPreviewStatus(DocViewBundle.message("ui.preview.rendering"));
 
-        String cacheKey = markdownCacheKey(docView);
-        String cachedMarkdown = markdownCache.get(cacheKey);
+        String cacheKey = markdownCacheKey();
+        CachedMarkdown cached = markdownCache.get(docView);
+        String cachedMarkdown = cached != null && cached.version().equals(cacheKey) ? cached.text() : null;
 
         boolean generateHtml = markdownHtmlPanel != null;
         AtomicReference<RenderResult> result = new AtomicReference<>();
@@ -908,7 +894,7 @@ public class PreviewForm implements Disposable {
                 if (isCurrentRender(requestId, docView)) {
                     RenderResult rendered = result.get();
                     try {
-                        markdownCache.put(cacheKey, rendered.markdownText());
+                        markdownCache.put(docView, new CachedMarkdown(cacheKey, rendered.markdownText()));
                         applyMarkdown(docView, rendered.markdownText(), rendered.htmlText(), requestId);
                     } catch (RuntimeException exception) {
                         handleRenderFailure(requestId, exception);
@@ -1118,7 +1104,7 @@ public class PreviewForm implements Disposable {
     private record AllExportSnapshot(@NotNull String className, @NotNull List<DocView> docViews) {
     }
 
-    private String markdownCacheKey(@NotNull DocView docView) {
+    private String markdownCacheKey() {
         Settings settings = Settings.getInstance(psiClass.getProject());
         TemplateSettings templateSettings = TemplateSettings.getInstance(psiClass.getProject());
         long modificationCount = PsiModificationTracker.getInstance(psiClass.getProject()).getModificationCount();
@@ -1129,6 +1115,6 @@ public class PreviewForm implements Disposable {
                 templateSettings.getSpringTemplate(),
                 templateSettings.getDubboTemplate()
         );
-        return docView.getName() + ":" + modificationCount + ":" + versionHash;
+        return modificationCount + ":" + versionHash;
     }
 }
