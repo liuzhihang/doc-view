@@ -2,6 +2,7 @@ package com.liuzhihang.doc.view.service.skill;
 
 import com.intellij.openapi.application.Application;
 import com.intellij.openapi.application.ApplicationManager;
+import com.intellij.openapi.application.ModalityState;
 import junit.framework.TestCase;
 
 import java.lang.reflect.Proxy;
@@ -22,6 +23,7 @@ public abstract class PortableSkillAcceptanceCase extends TestCase {
                 (proxy, method, args) -> switch (method.getName()) {
                     case "executeOnPooledThread" -> args[0] instanceof Runnable runnable
                             ? executor.submit(runnable) : executor.submit((Callable<?>) args[0]);
+                    case "getDefaultModalityState", "getCurrentModalityState", "getAnyModalityState" -> ModalityState.nonModal();
                     case "toString" -> "isolated release acceptance application";
                     default -> method.getReturnType() == boolean.class ? false : null;
                 });
