@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [1.7.3] - 2026-12-12
+
 ### Changed
 
 - MCP / AI 可直接安装、更新和恢复插件内置的 Doc View Skill。项目和全局默认使用 `.agents/skills/doc-view`，同时提供 Claude Code 的项目及全局预设和 Antigravity 的全局预设。

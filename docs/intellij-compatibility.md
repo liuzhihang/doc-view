@@ -1,5 +1,9 @@
 # IntelliJ 兼容性
 
+## 1.7.3 兼容范围
+
+1.7.3 的最低 IDEA 为 IntelliJ IDEA Ultimate `IU-263.7307.200`，使用 Java 25（classfile major 69）。安装、更新、停用或卸载后需重启 IDE。
+
 ## 1.7.2 兼容范围
 
 1.7.2 的最低 IDEA 为正式 IntelliJ IDEA Ultimate `IU-263.7307.200`，生产 Java 为 25（classfile major 69）。`gradle.properties` 中的 `platformVersion`、`pluginVerifierIdeVersions`、`pluginSinceBuild` 均固定为 `263.7307.200`。官方 Gradle 工件、配置检查和精确 build Verifier 见[稳定版基线记录](../openspec/changes/archive/2026-11-20-intellij-263-baseline-upgrade/verification-2026-11-20-stable-minimum.md)，确切发行包与原生范围见[1.7.2 发布记录](release-1.7.2.md)。
