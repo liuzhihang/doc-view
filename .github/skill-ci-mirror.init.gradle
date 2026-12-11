@@ -1,0 +1,13 @@
+// Resolve Central dependencies using a CDN mirror on disposable runners.
+def mirror = 'https://maven-central.storage-download.googleapis.com/maven2/'
+beforeSettings { settings ->
+    settings.pluginManagement.repositories {
+        maven { url = uri(mirror) }
+        gradlePluginPortal()
+    }
+}
+beforeProject { project ->
+    project.repositories {
+        maven { url = uri(mirror) }
+    }
+}

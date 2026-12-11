@@ -106,9 +106,9 @@ MCP 区域的“打开 MCP Server 设置”可在当前设置窗口直接跳转�
 
 各验收记录注明其实际工件与场景。汇总见[1.7.2 发布记录](../release-1.7.2.md)、[设置与搜索入口验收](../../openspec/changes/archive/2026-11-20-doc-view-client-skill/verification-2026-11-18-ui.md)、[命中高亮与键盘导航验收](../../openspec/changes/archive/2026-11-19-project-document-store/verification-2026-11-18-search-interaction.md)、[即时搜索验收](../../openspec/changes/archive/2026-11-19-project-document-store/verification-2026-11-18-live-search.md)、[窄窗状态与恢复验收](../../openspec/changes/archive/2026-11-19-project-document-store/verification-2026-11-19-compact-status.md)、[Esc 导航验收](../../openspec/changes/archive/2026-11-19-project-document-store/verification-2026-11-19-search-escape.md)和[首屏查询反馈续验](../../openspec/changes/archive/2026-11-19-project-document-store/verification-2026-11-19-search-first-page.md)。
 
-## 未发布版本的 Skill 安装
+## 1.7.3 内置 Skill 安装
 
-以下行为适用于包含 Change 1 的未发布构建。已发布版本的准入与验收见前文。 [Change 1 验证记录](../../openspec/changes/skill-unblock-and-bundled-install/verification.md)
+从 1.7.3 起，使用下面的内置 Skill 流程。前文的发行源与客户端版本说明适用于相应历史版本。
 
 插件 JAR 随附维护中的 `skills/doc-view/SKILL.md`。检查、安装和更新直接读取当前插件包内的文件。安装由用户明确触发，内置 Skill 随插件更新。
 

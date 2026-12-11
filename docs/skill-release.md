@@ -44,7 +44,7 @@ archive内仅有 `doc-view/SKILL.md`，大小2,514 bytes；ZIP SHA-256为 `f0f50
 
 ### 当前未发布实现：Phase 1 / Change 1
 
-当前集成目录仍以插件 `1.7.2` 为版本基线。下述 Change 1 是未发布源码行为，不代表现有 1.7.2 插件已包含这些变化。检查、安装和更新读取插件 JAR 中的 `skills/doc-view/SKILL.md`，恢复使用本地事务记录和备份。四种文件操作均可离线完成，Codex CLI 仅用于可选发现检查。检查只更新隔离状态目录中的最近检查时间；安装与更新写入所选目录及独立安装记录。恢复只恢复最近一次事务留下的完整状态；恢复后如需安装新版，可再单独触发更新。
+从插件 1.7.3 起，支持以下内置 Skill 流程。检查、安装和更新读取插件 JAR 中的 `skills/doc-view/SKILL.md`，恢复使用本地事务记录和备份。四种文件操作均可离线完成，Codex CLI 仅用于可选发现检查。检查只更新隔离状态目录中的最近检查时间；安装与更新写入所选目录及独立安装记录。恢复只恢复最近一次事务留下的完整状态；恢复后如需安装新版，可再单独触发更新。
 
 默认 Codex 项目级和用户级目标使用共享 Agent Skills 的 `.agents/skills/doc-view`。可选客户端预设使用 Claude Code 的 `.claude/skills/doc-view`（项目级/用户级）和 Antigravity 的 `.gemini/config/skills/doc-view`（用户级）。这些是安装目标；客户端能否自动发现仍由各自官方目录规则决定。当前 opt-in 测试覆盖 Codex 的 Project/User 两范围，不覆盖 Claude Code 或 Antigravity 的原生发现。
 

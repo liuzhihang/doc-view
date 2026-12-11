@@ -48,7 +48,7 @@ jobs:
       - name: Check paths, transactions and native CLI discovery
         run: |
           $gradle = if ($IsWindows) { '.\gradlew.bat' } else { './gradlew' }
-          & $gradle -I tools/doc-view-skill/acceptance.init.gradle --no-daemon --no-build-cache --no-configuration-cache --no-parallel test --tests '*CodexSkillReleaseAcceptanceTest' --tests '*CodexSkillTargetTest' --tests '*SkillInstallMetadataTest' --tests '*SkillInstallTransactionTest' --tests '*CodexSkillInstallServiceTest'
+          & $gradle -I .github/skill-ci-mirror.init.gradle -I tools/doc-view-skill/acceptance.init.gradle --no-daemon --no-build-cache --no-configuration-cache --no-parallel test --tests '*CodexSkillReleaseAcceptanceTest' --tests '*CodexSkillTargetTest' --tests '*SkillInstallMetadataTest' --tests '*SkillInstallTransactionTest' --tests '*CodexSkillInstallServiceTest'
           exit $LASTEXITCODE
       - name: Collect verification reports
         if: always()
