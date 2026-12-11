@@ -17,3 +17,11 @@ beforeProject { project ->
         }
     }
 }
+
+afterProject { project ->
+    project.repositories.withType(org.gradle.api.artifacts.repositories.MavenArtifactRepository).each { repository ->
+        if (repository.url?.host in ['maven-central.storage-download.googleapis.com', 'repo.maven.apache.org', 'maven.aliyun.com']) {
+            repository.content { excludeGroup('com.jetbrains.intellij.idea') }
+        }
+    }
+}
