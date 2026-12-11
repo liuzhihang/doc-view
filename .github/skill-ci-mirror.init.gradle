@@ -9,5 +9,11 @@ beforeSettings { settings ->
 beforeProject { project ->
     project.repositories {
         maven { url = uri(mirror) }
+        withType(org.gradle.api.artifacts.repositories.MavenArtifactRepository).configureEach { repository ->
+            repository.content {
+                excludeGroupByRegex('bundled(Module|Plugin|Library).*')
+                excludeGroup('localIde')
+            }
+        }
     }
 }
