@@ -1,0 +1,20 @@
+gradle.projectsEvaluated {
+    def root = gradle.rootProject
+    root.sourceSets.test.java.srcDir(root.file('src/acceptanceTest/java'))
+    root.sourceSets.test.java.srcDir(root.file('.github/portable-skill-test'))
+    root.tasks.register('stagePortableSkillAcceptance') {
+        dependsOn 'testClasses', 'jar'
+        doLast {
+            def output = root.file('build/portable-skill-runtime.jar')
+            def main = root.sourceSets.main.output.files
+            def verifiedClasses = root.tasks.named('jar').get().archiveFile.get().asFile
+            def entries = [verifiedClasses] + root.sourceSets.test.runtimeClasspath.files
+                    .findAll { it.exists() && !main.contains(it) }
+            def manifest = new java.util.jar.Manifest()
+            manifest.mainAttributes.putValue('Manifest-Version', '1.0')
+            manifest.mainAttributes.putValue('Class-Path', entries.collect { it.toURI().toASCIIString() }.join(' '))
+            output.withOutputStream { stream -> new java.util.jar.JarOutputStream(stream, manifest).close() }
+            println "Portable release acceptance classpath: ${entries.size()} entries"
+        }
+    }
+}
