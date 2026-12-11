@@ -36,11 +36,6 @@ final class SkillInstallTransaction {
     }
 
     @FunctionalInterface
-    interface DiscoveryVerifier {
-        boolean verify(Path expectedSkillFile, ProgressIndicator indicator) throws IOException;
-    }
-
-    @FunctionalInterface
     interface PhaseHook {
         void after(Phase phase) throws IOException;
     }
@@ -54,37 +49,17 @@ final class SkillInstallTransaction {
     private final String clientVersion;
     private final String pluginVersion;
     private final ProgressIndicator indicator;
-    private final DiscoveryVerifier discoveryVerifier;
     private final PhaseHook hook;
 
-    SkillInstallTransaction(Path projectRoot, Path target, SkillInstallMetadataStore store,
+    SkillInstallTransaction(CodexSkillScope scope, Path ownerRoot, Path target, SkillInstallMetadataStore store,
                             SkillReleaseManifest manifest, Map<String, byte[]> files,
-                            String clientVersion, String pluginVersion, ProgressIndicator indicator,
-                            DiscoveryVerifier discoveryVerifier) {
-        this(CodexSkillScope.PROJECT, projectRoot, target, store, manifest, files, clientVersion, pluginVersion, indicator,
-                discoveryVerifier, phase -> {});
-    }
-
-    SkillInstallTransaction(Path projectRoot, Path target, SkillInstallMetadataStore store,
-                            SkillReleaseManifest manifest, Map<String, byte[]> files,
-                            String clientVersion, String pluginVersion, ProgressIndicator indicator,
-                            DiscoveryVerifier discoveryVerifier, PhaseHook hook) {
-        this(CodexSkillScope.PROJECT, projectRoot, target, store, manifest, files, clientVersion,
-                pluginVersion, indicator, discoveryVerifier, hook);
+                            String clientVersion, String pluginVersion, ProgressIndicator indicator) {
+        this(scope, ownerRoot, target, store, manifest, files, clientVersion, pluginVersion, indicator, phase -> {});
     }
 
     SkillInstallTransaction(CodexSkillScope scope, Path ownerRoot, Path target, SkillInstallMetadataStore store,
                             SkillReleaseManifest manifest, Map<String, byte[]> files,
-                            String clientVersion, String pluginVersion, ProgressIndicator indicator,
-                            DiscoveryVerifier discoveryVerifier) {
-        this(scope, ownerRoot, target, store, manifest, files, clientVersion, pluginVersion, indicator,
-                discoveryVerifier, phase -> {});
-    }
-
-    SkillInstallTransaction(CodexSkillScope scope, Path ownerRoot, Path target, SkillInstallMetadataStore store,
-                            SkillReleaseManifest manifest, Map<String, byte[]> files,
-                            String clientVersion, String pluginVersion, ProgressIndicator indicator,
-                            DiscoveryVerifier discoveryVerifier, PhaseHook hook) {
+                            String clientVersion, String pluginVersion, ProgressIndicator indicator, PhaseHook hook) {
         this.scope = scope;
         this.ownerRoot = ownerRoot;
         this.target = target;
@@ -94,7 +69,6 @@ final class SkillInstallTransaction {
         this.clientVersion = clientVersion;
         this.pluginVersion = pluginVersion;
         this.indicator = indicator;
-        this.discoveryVerifier = discoveryVerifier;
         this.hook = hook;
     }
 
@@ -128,11 +102,9 @@ final class SkillInstallTransaction {
         } catch (IOException | RuntimeException invalid) {
             return false;
         }
-        Path expectedProjectRoot = target.getParent() == null || target.getParent().getParent() == null
-                || target.getParent().getParent().getParent() == null ? null
-                : target.getParent().getParent().getParent();
-        if (expectedProjectRoot == null || journal.scope() != store.scope()
-                || !journal.ownerRoot().equals(expectedProjectRoot.toString())
+        Path expectedOwnerRoot = store.ownerRoot();
+        if (!target.equals(store.scope().targetPath(expectedOwnerRoot)) || journal.scope() != store.scope()
+                || !journal.ownerRoot().equals(expectedOwnerRoot.toString())
                 || !journal.target().equals(target.toAbsolutePath().normalize().toString())
                 || !journal.stage().getParent().equals(target.getParent())
                 || !journal.backup().getParent().equals(target.getParent())
@@ -142,15 +114,16 @@ final class SkillInstallTransaction {
                 || !safeTransactionName(journal.metadataBackup(), ".metadata-backup-")) {
             return false;
         }
-        Path ownerRootPath = Path.of(journal.ownerRoot()).toAbsolutePath().normalize();
-        Set<Path> allowedMissingParents = Set.of(ownerRootPath.resolve(".agents"),
-                ownerRootPath.resolve(".agents").resolve("skills"));
+        Set<Path> allowedMissingParents = new java.util.HashSet<>();
+        for (Path parent = target.getParent(); !parent.equals(expectedOwnerRoot); parent = parent.getParent()) {
+            allowedMissingParents.add(parent);
+        }
         for (String value : journal.createdParents()) {
             Path created = Path.of(value).toAbsolutePath().normalize();
             if (!allowedMissingParents.contains(created)) return false;
         }
         SkillInstallMetadata newMetadata = SkillInstallMetadata.parse(journal.newMetadata());
-        if (newMetadata.scope() != journal.scope()) return false;
+        if (newMetadata.scope() != journal.scope() || !newMetadata.targetPath().equals(target.toString())) return false;
         if (journal.phase() == Phase.COMMITTED) {
             if (!Files.exists(target, LinkOption.NOFOLLOW_LINKS) || !SkillTreeVerifier.matches(target, newMetadata)) return false;
             OptionalMetadata current = readMetadataBytes(store.metadataFile());
@@ -251,12 +224,9 @@ final class SkillInstallTransaction {
     }
 
     static boolean recoverPending(Path ownerRoot, Path target, SkillInstallMetadataStore store) throws IOException {
-        Path expectedProjectRoot = target.getParent() == null || target.getParent().getParent() == null
-                || target.getParent().getParent().getParent() == null ? null
-                : target.getParent().getParent().getParent();
-        if (expectedProjectRoot == null || !ownerRoot.toRealPath().equals(expectedProjectRoot)
-                || !store.ownerRoot().equals(expectedProjectRoot)
-                || !target.equals(expectedProjectRoot.resolve(".agents/skills/doc-view"))
+        Path expectedOwnerRoot = store.ownerRoot();
+        if (!ownerRoot.toRealPath().equals(expectedOwnerRoot)
+                || !target.equals(store.scope().targetPath(expectedOwnerRoot))
                 || !store.lockFile().equals(target.getParent().resolve(".doc-view-skill-install.lock"))) return false;
         if (!Files.exists(store.journalFile(), LinkOption.NOFOLLOW_LINKS)) return true;
         store.ensureDirectory();
@@ -289,8 +259,8 @@ final class SkillInstallTransaction {
         } else if (oldMetadata != null && !oldMetadata.targetPath().equals(target.toString())) {
             throw new IOException("Stored Skill metadata belongs to a different target path");
         }
-        if (oldTargetExists && SkillReleaseManifest.compareVersion(manifest.skillVersion(), oldMetadata.skillVersion()) <= 0) {
-            throw new IOException("The requested Skill version is not newer than the managed installation");
+        if (oldTargetExists && !manifest.canReplace(oldMetadata)) {
+            throw new IOException("The bundled Skill does not update the managed installation");
         }
 
         SkillInstallMetadata newMetadata = SkillInstallMetadata.from(scope, manifest, clientVersion, target.toString(), Instant.now());
@@ -352,9 +322,6 @@ final class SkillInstallTransaction {
             hook.after(Phase.NEW_IN_PLACE);
 
             store.write(newMetadata);
-            if (!discoveryVerifier.verify(target.resolve("SKILL.md"), indicator)) {
-                throw new IOException("Codex did not discover the installed Skill at the verified path");
-            }
             if (!SkillTreeVerifier.matches(target, newMetadata)) {
                 throw new IOException("The new Skill changed before commit; recovery is required");
             }
@@ -410,7 +377,7 @@ final class SkillInstallTransaction {
         Path current = ownerRoot;
         for (Path component : ownerRoot.relativize(parent)) {
             current = current.resolve(component);
-            if (Files.isSymbolicLink(current)) throw new IOException("Skill parent contains a symbolic link");
+            SkillInstallMetadataStore.rejectSymlink(current);
             if (!Files.exists(current, LinkOption.NOFOLLOW_LINKS)) Files.createDirectory(current);
             if (!Files.isDirectory(current, LinkOption.NOFOLLOW_LINKS)) throw new IOException("Skill parent is not a directory");
         }
@@ -423,7 +390,7 @@ final class SkillInstallTransaction {
         Path current = ownerRoot;
         for (Path component : ownerRoot.relativize(parent)) {
             current = current.resolve(component);
-            if (Files.isSymbolicLink(current)) throw new IOException("Skill parent contains a symbolic link");
+            SkillInstallMetadataStore.rejectSymlink(current);
             if (!Files.exists(current, LinkOption.NOFOLLOW_LINKS)) Files.createDirectory(current);
             if (!Files.isDirectory(current, LinkOption.NOFOLLOW_LINKS)) throw new IOException("Skill parent is not a directory");
         }
@@ -434,7 +401,7 @@ final class SkillInstallTransaction {
         Path current = ownerRoot;
         for (Path component : ownerRoot.relativize(parent)) {
             current = current.resolve(component);
-            if (Files.isSymbolicLink(current)) throw new IOException("Skill parent contains a symbolic link");
+            SkillInstallMetadataStore.rejectSymlink(current);
             if (!Files.exists(current, LinkOption.NOFOLLOW_LINKS)) missing.add(current.toString());
             else if (!Files.isDirectory(current, LinkOption.NOFOLLOW_LINKS)) throw new IOException("Skill parent is not a directory");
         }
@@ -452,17 +419,13 @@ final class SkillInstallTransaction {
 
     private void ensureScopeTarget() throws IOException {
         Path realRoot = ownerRoot.toRealPath();
-        Path expected = realRoot.resolve(".agents/skills/doc-view").normalize();
+        Path expected = scope.targetPath(realRoot);
         if (!realRoot.equals(ownerRoot.toAbsolutePath().normalize())
                 || !target.toAbsolutePath().normalize().equals(expected)
                 || store.scope() != scope || !store.ownerRoot().equals(realRoot)) {
             throw new IOException("Skill target does not resolve inside the selected scope root");
         }
-        Path current = realRoot;
-        for (Path component : realRoot.relativize(target.toAbsolutePath().normalize())) {
-            current = current.resolve(component);
-            if (Files.isSymbolicLink(current)) throw new IOException("Skill target path contains a symbolic link");
-        }
+        SkillInstallMetadataStore.rejectPathLinks(target);
     }
 
     private static SkillInstallMetadata readOldMetadata(Journal journal, SkillInstallMetadataStore store) throws IOException {
@@ -616,7 +579,7 @@ final class SkillInstallTransaction {
                         : SkillInstallMetadata.parse(root.get("oldMetadata").toString().getBytes(StandardCharsets.UTF_8));
                 byte[] newer = Base64.getDecoder().decode(root.get("newMetadataBase64").getAsString());
                 if (newer.length > 64 * 1024) return invalid();
-                if (root.getAsJsonArray("createdParents").size() > 2) return invalid();
+                if (root.getAsJsonArray("createdParents").size() > scope.parentDepth()) return invalid();
                 List<String> createdParents = new ArrayList<>();
                 root.getAsJsonArray("createdParents").forEach(parent -> {
                     String path = parent.getAsString();

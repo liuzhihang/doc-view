@@ -15,6 +15,7 @@ import com.liuzhihang.doc.view.notification.DocViewNotification;
 import com.liuzhihang.doc.view.utils.CustomPsiUtils;
 import com.liuzhihang.doc.view.utils.DocViewUtils;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 /**
  * 抽象类，进行一些公共的验证操作
@@ -30,49 +31,29 @@ public class AbstractAction extends AnAction {
     private static final Logger LOG = Logger.getInstance(AbstractAction.class);
 
     /**
-     * 工程
-     */
-    protected Project project;
-    /**
-     * 文件
-     */
-    protected PsiFile psiFile;
-
-    /**
-     * 编辑器
-     */
-    protected Editor editor;
-
-    /**
-     * 当前类
-     */
-    protected PsiClass targetClass;
-
-    /**
-     * 当前方法
-     */
-    protected PsiMethod targetMethod;
-
-    /**
      * @see AnAction#actionPerformed(AnActionEvent)
      */
     @Override
     public void actionPerformed(AnActionEvent e) {
+        actionContext(e);
+    }
 
+    /** Resolves data for this invocation without retaining project or PSI state on the action singleton. */
+    protected final @Nullable ActionContext actionContext(@NotNull AnActionEvent e) {
+        Project project = e.getData(PlatformDataKeys.PROJECT);
         try {
             // 对所有未保存的文件进行保存
             FileDocumentManager.getInstance().saveAllDocuments();
 
-            project = e.getData(PlatformDataKeys.PROJECT);
-            psiFile = e.getData(CommonDataKeys.PSI_FILE);
-            editor = e.getData(CommonDataKeys.EDITOR);
+            PsiFile psiFile = e.getData(CommonDataKeys.PSI_FILE);
+            Editor editor = e.getData(CommonDataKeys.EDITOR);
 
             // 验证是否为空
             if (editor == null || project == null || psiFile == null || DumbService.isDumb(project)) {
                 throw new DocViewException(DocViewBundle.message("notify.action.invalid.context"));
             }
             // 获取Java类或者接口
-            targetClass = CustomPsiUtils.getTargetClass(editor, psiFile);
+            PsiClass targetClass = CustomPsiUtils.getTargetClass(editor, psiFile);
 
             if (targetClass == null || targetClass.isAnnotationType() || targetClass.isEnum()) {
                 throw new DocViewException(DocViewBundle.message("notify.error.class"));
@@ -86,13 +67,19 @@ public class AbstractAction extends AnAction {
             }
 
             // 当前方法
-            targetMethod = CustomPsiUtils.getTargetMethod(editor, psiFile);
+            PsiMethod targetMethod = CustomPsiUtils.getTargetMethod(editor, psiFile);
+            return new ActionContext(project, targetClass, targetMethod);
 
         } catch (DocViewException ex) {
             DocViewNotification.notifyError(project, ex.getMessage());
             LOG.info("DocView 执行错误：" + ex.getMessage());
+            return null;
         }
+    }
 
+    protected record ActionContext(@NotNull Project project,
+                                   @NotNull PsiClass targetClass,
+                                   @Nullable PsiMethod targetMethod) {
     }
 
     /**

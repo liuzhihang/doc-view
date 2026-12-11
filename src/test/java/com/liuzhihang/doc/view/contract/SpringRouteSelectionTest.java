@@ -16,10 +16,30 @@ public final class SpringRouteSelectionTest extends LightJavaCodeInsightFixtureT
     @Override
     protected void setUp() throws Exception {
         super.setUp();
-        for (String name : new String[]{"RequestMapping", "GetMapping"}) {
-            myFixture.addClass("package org.springframework.web.bind.annotation; public @interface "
-                    + name + " { String[] value() default {}; String[] path() default {}; }");
-        }
+        myFixture.addClass("""
+                package org.springframework.web.bind.annotation;
+                public @interface GetMapping {
+                    String[] value() default {};
+                    String[] path() default {};
+                }
+                """);
+        myFixture.addClass("""
+                package org.springframework.web.bind.annotation;
+                public @interface RequestMapping {
+                    String[] value() default {};
+                    String[] path() default {};
+                    RequestMethod[] method() default {};
+                }
+                """);
+        myFixture.addClass("package org.springframework.web.bind.annotation; public enum RequestMethod { GET, POST, PUT, DELETE, PATCH }");
+        myFixture.addClass("""
+                package org.springframework.cloud.openfeign;
+                public @interface FeignClient {
+                    String value() default "";
+                    String name() default "";
+                    String path() default "";
+                }
+                """);
     }
 
     public void testSelectsFirstClassAndMethodArrayValues() {
@@ -48,6 +68,41 @@ public final class SpringRouteSelectionTest extends LightJavaCodeInsightFixtureT
     public void testUnresolvedPathDoesNotBecomeSourceExpression() {
         PsiClass controller = controller("@RequestMapping(Unknown.PATH)", "@GetMapping(\"/users\")");
         assertEquals("/users", SpringPsiUtils.path(controller, controller.getMethods()[0]));
+    }
+
+    public void testRequestMappingReadsEnumMethod() {
+        PsiClass controller = ((PsiJavaFile) myFixture.configureByText("PostController.java", """
+                import org.springframework.web.bind.annotation.RequestMapping;
+                import org.springframework.web.bind.annotation.RequestMethod;
+
+                @RequestMapping(value = "/api", method = RequestMethod.POST)
+                class PostController {
+                    @RequestMapping(value = "/save", method = RequestMethod.POST)
+                    public void save() {}
+                }
+                """)).getClasses()[0];
+
+        var doc = new SpringDocViewServiceImpl().buildClassMethodDoc(controller, controller.getMethods()[0]);
+        assertEquals("POST", doc.getMethod());
+        assertEquals("/api/save", doc.getPath());
+    }
+
+    public void testFeignPathIsPrependedToRequestMappingClassPath() {
+        PsiClass client = ((PsiJavaFile) myFixture.configureByText("CatalogClient.java", """
+                import org.springframework.cloud.openfeign.FeignClient;
+                import org.springframework.web.bind.annotation.GetMapping;
+                import org.springframework.web.bind.annotation.RequestMapping;
+
+                @FeignClient(name = "catalog", path = "/gateway/")
+                @RequestMapping("/v1/")
+                interface CatalogClient {
+                    @GetMapping("/users")
+                    String list();
+                }
+                """)).getClasses()[0];
+
+        var doc = new SpringDocViewServiceImpl().buildClassMethodDoc(client, client.getMethods()[0]);
+        assertEquals("/gateway/v1/users", doc.getPath());
     }
 
     private PsiClass controller(String classMapping, String methodMapping) {

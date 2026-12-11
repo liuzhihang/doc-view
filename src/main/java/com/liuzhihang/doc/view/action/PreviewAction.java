@@ -1,7 +1,6 @@
 package com.liuzhihang.doc.view.action;
 
 import com.intellij.openapi.actionSystem.ActionUpdateThread;
-import com.intellij.openapi.actionSystem.AnAction;
 import com.intellij.openapi.actionSystem.AnActionEvent;
 import com.liuzhihang.doc.view.ui.PreviewForm;
 import org.jetbrains.annotations.NotNull;
@@ -19,11 +18,13 @@ public class PreviewAction extends AbstractAction {
      */
     @Override
     public void actionPerformed(AnActionEvent e) {
-        // 先执行抽象类逻辑
-        super.actionPerformed(e);
+        ActionContext context = actionContext(e);
+        if (context == null) {
+            return;
+        }
 
         // 预览文档
-        PreviewForm.getInstance(targetClass, targetMethod).popup();
+        PreviewForm.getInstance(context.targetClass(), context.targetMethod()).popup();
     }
 
     /**

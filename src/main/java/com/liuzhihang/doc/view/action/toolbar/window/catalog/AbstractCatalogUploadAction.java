@@ -17,8 +17,6 @@ import org.jetbrains.annotations.NotNull;
  */
 public abstract class AbstractCatalogUploadAction extends AbstractUploadAction {
 
-    protected Project project;
-
     @Override
     public void update(@NotNull AnActionEvent e) {
         Project actionProject = e.getData(PlatformDataKeys.PROJECT);
@@ -33,18 +31,20 @@ public abstract class AbstractCatalogUploadAction extends AbstractUploadAction {
     @Override
     public void actionPerformed(@NotNull AnActionEvent e) {
 
-        // 获取当前project对象
-        project = e.getData(PlatformDataKeys.PROJECT);
+        Project project = e.getData(PlatformDataKeys.PROJECT);
         SimpleTree simpleTree = e.getData(DocViewDataKeys.WINDOW_CATALOG_TREE);
 
-        if (simpleTree == null || project == null) {
+        if (simpleTree == null || project == null || project.isDisposed()) {
             return;
         }
 
         SimpleNode selectedNode = simpleTree.getSelectedNode();
 
         if (selectedNode instanceof DocViewNode docViewNode) {
-            uploadService().upload(project, docViewNode.docViewList());
+            prepareAndUpload(project, indicator -> {
+                indicator.checkCanceled();
+                return docViewNode.docViewList();
+            }, uploadService());
         }
     }
 

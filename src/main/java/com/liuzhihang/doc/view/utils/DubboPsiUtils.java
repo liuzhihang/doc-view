@@ -210,6 +210,20 @@ public class DubboPsiUtils {
             body.setRequired(false);
             body.setName(parameter.getName());
             body.setType(type.getPresentableText());
+            if (type instanceof PsiPrimitiveType || FieldTypeConstant.FIELD_TYPE.containsKey(type.getPresentableText())) {
+                body.setSchemaType(Body.SchemaType.SCALAR);
+            } else if (type instanceof PsiArrayType
+                    || InheritanceUtil.isInheritor(type, CommonClassNames.JAVA_UTIL_COLLECTION)) {
+                body.setSchemaType(Body.SchemaType.ARRAY);
+            } else if (InheritanceUtil.isInheritor(type, CommonClassNames.JAVA_UTIL_MAP)) {
+                body.setSchemaType(Body.SchemaType.OBJECT);
+            } else {
+                PsiClass parameterClass = PsiUtil.resolveClassInClassTypeOnly(type);
+                body.setSchemaType(parameterClass != null
+                        && (parameterClass.isEnum() || parameterClass.isInterface() || parameterClass.isAnnotationType())
+                        ? Body.SchemaType.SCALAR
+                        : Body.SchemaType.OBJECT);
+            }
             body.setParent(root);
             // 获取@param 上的注解描述
             body.setDesc(CustomPsiCommentUtils.paramDocComment(psiMethod.getDocComment(), parameter));
@@ -288,12 +302,16 @@ public class DubboPsiUtils {
             } else {
                 PsiClass psiClass = PsiUtil.resolveClassInType(type);
                 if (psiClass != null) {
-                    fieldMap = ParamPsiUtils.getFieldsAndDefaultValue(psiClass, null);
+                    Map<String, Object> objectExample = ParamPsiUtils.getFieldsAndDefaultValue(psiClass, null);
+                    if (parameters.length == 1) {
+                        fieldMap.putAll(objectExample);
+                    } else {
+                        fieldMap.put(name, objectExample);
+                    }
                 }
             }
-            return GsonFormatUtil.gsonFormat(fieldMap);
         }
 
-        return "{}";
+        return GsonFormatUtil.gsonFormat(fieldMap);
     }
 }

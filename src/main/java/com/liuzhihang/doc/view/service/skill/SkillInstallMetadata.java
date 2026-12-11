@@ -27,10 +27,6 @@ record SkillInstallMetadata(
         String installedAt,
         List<SkillReleaseManifest.FileRecord> files) {
 
-    // Installation provenance is distinct from the build allowed to perform a new operation.
-    private static final Set<String> RECORDED_CLIENT_BUILDS = Set.of(
-            "codex-cli 0.167.0-alpha.4.1", CodexClientProbe.SUPPORTED_VERSION);
-
     static SkillInstallMetadata from(SkillReleaseManifest manifest, String clientVersion,
                                      String targetPath, Instant installedAt) {
         return from(CodexSkillScope.PROJECT, manifest, clientVersion, targetPath, installedAt);
@@ -112,10 +108,15 @@ record SkillInstallMetadata(
     }
 
     private static void validate(SkillInstallMetadata metadata) throws IOException {
-        if (metadata.scope() == null || !metadata.releaseTag().equals("v" + metadata.skillVersion())
-                || !metadata.commitSha().matches("[a-f0-9]{40,64}")
+        boolean bundled = SkillReleaseManifest.BUNDLED_SOURCE.equals(metadata.releaseTag());
+        boolean validSource = bundled
+                ? metadata.commitSha().isEmpty() && metadata.minimumPluginVersion().isEmpty()
+                        && metadata.maximumPluginVersionExclusive().isEmpty()
+                : metadata.releaseTag().equals("v" + metadata.skillVersion())
+                        && metadata.commitSha().matches("[a-f0-9]{40,64}");
+        if (metadata.scope() == null || !SkillReleaseManifest.isStableVersion(metadata.skillVersion()) || !validSource
                 || !metadata.toolContractFingerprint().matches("sha256:[a-f0-9]{64}")
-                || !RECORDED_CLIENT_BUILDS.contains(metadata.clientVersion())
+                || !metadata.clientVersion().isEmpty() && !CodexClientProbe.isVersionOutput(metadata.clientVersion())
                 || metadata.targetPath().isBlank()) {
             throw new IOException("Skill installation metadata does not match the supported install contract");
         }

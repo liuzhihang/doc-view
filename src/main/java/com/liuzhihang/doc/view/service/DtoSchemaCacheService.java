@@ -102,6 +102,7 @@ public final class DtoSchemaCacheService {
         copy.setExample(source.getExample());
         copy.setDesc(source.getDesc());
         copy.setType(source.getType());
+        copy.setSchemaType(source.getSchemaType());
         copy.setSince(source.getSince());
         copy.setVersion(source.getVersion());
         copy.setParent(parent);

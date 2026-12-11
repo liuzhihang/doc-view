@@ -32,6 +32,22 @@ public class CodexSkillTargetTest {
     }
 
     @Test
+    public void resolvesFixedClaudeAndAntigravityPresets() throws Exception {
+        Path project = temporary.newFolder("claude-project").toPath().toRealPath();
+        Path home = temporary.newFolder("presets-home").toPath().toRealPath();
+
+        assertEquals(project.resolve(".claude/skills/doc-view"),
+                CodexSkillTarget.forOwnerRoot(project, CodexSkillScope.CLAUDE_PROJECT).targetPath());
+        assertEquals(home.resolve(".claude/skills/doc-view"),
+                CodexSkillTarget.forOwnerRoot(home, CodexSkillScope.CLAUDE_USER).targetPath());
+        assertEquals(home.resolve(".gemini/config/skills/doc-view"),
+                CodexSkillTarget.forOwnerRoot(home, CodexSkillScope.ANTIGRAVITY_USER).targetPath());
+        assertFalse(Files.exists(project.resolve(".claude")));
+        assertFalse(Files.exists(home.resolve(".claude")));
+        assertFalse(Files.exists(home.resolve(".gemini")));
+    }
+
+    @Test
     public void rejectsMissingProjectAndNonDirectoryOwnersWithoutCreatingATarget() throws Exception {
         Path root = temporary.newFolder("owner").toPath().toRealPath();
         Path missing = root.resolve("missing");

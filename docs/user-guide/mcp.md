@@ -106,6 +106,30 @@ MCP 区域的“打开 MCP Server 设置”可在当前设置窗口直接跳转�
 
 各验收记录注明其实际工件与场景。汇总见[1.7.2 发布记录](../release-1.7.2.md)、[设置与搜索入口验收](../../openspec/changes/archive/2026-11-20-doc-view-client-skill/verification-2026-11-18-ui.md)、[命中高亮与键盘导航验收](../../openspec/changes/archive/2026-11-19-project-document-store/verification-2026-11-18-search-interaction.md)、[即时搜索验收](../../openspec/changes/archive/2026-11-19-project-document-store/verification-2026-11-18-live-search.md)、[窄窗状态与恢复验收](../../openspec/changes/archive/2026-11-19-project-document-store/verification-2026-11-19-compact-status.md)、[Esc 导航验收](../../openspec/changes/archive/2026-11-19-project-document-store/verification-2026-11-19-search-escape.md)和[首屏查询反馈续验](../../openspec/changes/archive/2026-11-19-project-document-store/verification-2026-11-19-search-first-page.md)。
 
+## 未发布版本的 Skill 安装
+
+以下行为适用于包含 Change 1 的未发布构建。已发布版本的准入与验收见前文。 [Change 1 验证记录](../../openspec/changes/skill-unblock-and-bundled-install/verification.md)
+
+插件 JAR 随附维护中的 `skills/doc-view/SKILL.md`。检查、安装和更新直接读取当前插件包内的文件。安装由用户明确触发，内置 Skill 随插件更新。
+
+默认目标使用 Agent Skills 共用目录，项目安装到 `<project>/.agents/skills/doc-view`，全局安装到用户主目录下的 `.agents/skills/doc-view`。目标路径由设置页按所选范围计算并以只读方式展示。
+
+官方文档列出的客户端发现位置如下。相同的 `SKILL.md` 目录格式不意味着所有客户端扫描同一路径。
+
+| 客户端与官方说明 | 项目发现目录 | 全局发现目录 |
+| --- | --- | --- |
+| [Codex](https://developers.openai.com/codex/skills) | `<project>/.agents/skills/` | `<user-home>/.agents/skills/` |
+| [Cursor](https://cursor.com/help/customization/skills) | `.agents/skills/`，也支持 `.cursor/skills/` | `~/.agents/skills/`，也支持 `~/.cursor/skills/` |
+| [Antigravity](https://antigravity.google/docs/skills) | `.agents/skills/` | `~/.gemini/config/skills/` |
+| [Windsurf / Devin Local](https://docs.windsurf.com/windsurf/cascade/skills) | `.agents/skills/`，也支持 `.devin/skills/` | `~/.agents/skills/`，也支持 `~/.config/devin/skills/` |
+| [Claude Code](https://code.claude.com/docs/en/skills) | `.claude/skills/` | `~/.claude/skills/` |
+
+Codex、Cursor 和 Windsurf / Devin Local 的项目及全局范围均支持共用目录。Antigravity 的项目范围也使用共用目录。设置页同时提供 Claude Code 项目及全局预设和 Antigravity 全局预设。
+
+用户可通过「检查 Codex 发现状态」查看 Codex CLI 版本，以及共享目录中的 Skill 是否被实际发现。缺少 CLI、版本变化或探测失败会显示在诊断区，本地安装操作继续按文件状态可用。
+
+恢复根据所选目标的本地事务记录与备份执行，不需要 Codex、网络或插件内置资源。恢复后设置页重新读取实际状态；若要换成当前插件包中的 Skill，用户可在确认恢复完成后另行触发更新。对未由插件管理、存在用户修改或校验不一致的内容，更新会保留原内容。
+
 ## UI 与 Skill 入口
 
 文档库在现有 **Export** 下拉中提供项目文档的 **Generate or Update Project Docs**、**Open Project Docs** 与 **Search Project Docs**。生成/更新明确写入当前项目；打开进入当前项目的 `index.md`；搜索读取 JSON 文档库。Skill 的安装与检查更新位于 **Settings → Tools → Doc View → MCP / AI**，不挤入主工具栏，也不新增顶层按钮或重绘平台图标和品牌图标。

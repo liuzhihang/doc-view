@@ -7,12 +7,9 @@ import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.components.Service;
 import com.intellij.openapi.options.ShowSettingsUtil;
 import com.intellij.openapi.project.Project;
-import com.intellij.psi.*;
-import com.intellij.psi.util.InheritanceUtil;
 import com.liuzhihang.doc.view.DocViewBundle;
 import com.liuzhihang.doc.view.config.YApiSettings;
 import com.liuzhihang.doc.view.config.YApiSettingsConfigurable;
-import com.liuzhihang.doc.view.constant.FieldTypeConstant;
 import com.liuzhihang.doc.view.dto.Body;
 import com.liuzhihang.doc.view.dto.DocView;
 import com.liuzhihang.doc.view.dto.Header;
@@ -93,7 +90,8 @@ public final class YApiServiceImpl implements DocViewUploadService {
 
             if ("Dubbo".equals(docView.getMethod())) {
                 // dubbo 接口处理
-                save.setPath("/Dubbo/" + docView.getPsiMethod().getName());
+                String docPath = docView.getPath();
+                save.setPath("/Dubbo/" + docPath.substring(docPath.lastIndexOf('#') + 1));
                 save.setMethod("POST");
             } else {
                 save.setMethod(docView.getMethod());
@@ -195,79 +193,47 @@ public final class YApiServiceImpl implements DocViewUploadService {
             Map<String, Object> innerProperties = new LinkedHashMap<>();
             // mock 数据先不填充
 
-            // 设置 body
-            if (body.getChildList() != null && !body.getChildList().isEmpty() && body.getPsiElement() instanceof PsiField) {
+            List<Body> childList = body.getChildList();
+            if (childList == null) {
+                childList = Collections.emptyList();
+            }
+            Body.SchemaType schemaType = body.getSchemaType();
+            if (schemaType == null) {
+                schemaType = childList.isEmpty() ? Body.SchemaType.SCALAR : Body.SchemaType.OBJECT;
+            }
 
-                PsiField field = (PsiField) body.getPsiElement();
-                PsiType type = field.getType();
+            switch (schemaType) {
+                case ARRAY -> {
+                    List<String> itemRequiredList = new LinkedList<>();
+                    Map<String, Object> itemProperties = new LinkedHashMap<>();
+                    buildProperties(itemRequiredList, itemProperties, childList);
 
-                if (type instanceof PsiPrimitiveType || FieldTypeConstant.FIELD_TYPE.containsKey(type.getPresentableText())) {
-                    // 基础类型
+                    Map<String, Object> item = new LinkedHashMap<>();
+                    item.put("type", "object");
+                    item.put("required", itemRequiredList);
+                    item.put("description", body.getType());
+                    item.put("properties", itemProperties);
+
+                    innerProperties.put("type", "array");
+                    innerProperties.put("description", body.getType());
+                    innerProperties.put("items", item);
+                }
+                case OBJECT -> {
+                    List<String> objectRequiredList = new LinkedList<>();
+                    Map<String, Object> objectProperties = new LinkedHashMap<>();
+                    buildProperties(objectRequiredList, objectProperties, childList);
+
+                    innerProperties.put("type", "object");
+                    innerProperties.put("required", objectRequiredList);
+                    innerProperties.put("description", body.getType());
+                    innerProperties.put("properties", objectProperties);
+                }
+                case SCALAR -> {
                     innerProperties.put("type", body.getType());
                     innerProperties.put("description", body.getDesc());
-                } else if (InheritanceUtil.isInheritor(type, CommonClassNames.JAVA_UTIL_COLLECTION)) {
-                    // 集合 还要被 items 包裹
-                    List<String> itermRequiredList = new LinkedList<>();
-                    Map<String, Object> iterm = new LinkedHashMap<>();
-                    Map<String, Object> itermProperties = new LinkedHashMap<>();
-                    buildProperties(itermRequiredList, itermProperties, body.getChildList());
-                    iterm.put("type", "object");
-                    iterm.put("required", itermRequiredList);
-                    iterm.put("description", body.getType());
-                    iterm.put("properties", itermProperties);
-
-                    innerProperties.put("type", "array");
-                    innerProperties.put("description", body.getType());
-                    innerProperties.put("items", iterm);
-
-                } else {
-                    // InheritanceUtil.isInheritor(type, CommonClassNames.JAVA_UTIL_MAP)
-                    // 对象 和 Map
-                    List<String> objectRequiredList = new LinkedList<>();
-                    Map<String, Object> objectProperties = new LinkedHashMap<>();
-
-                    buildProperties(objectRequiredList, objectProperties, body.getChildList());
-                    innerProperties.put("type", "object");
-                    innerProperties.put("required", objectRequiredList);
-                    innerProperties.put("description", body.getType());
-                    innerProperties.put("properties", objectProperties);
                 }
-
-            } else if (body.getPsiElement() instanceof PsiClass) {
-
-                if (InheritanceUtil.isInheritor((PsiClass) body.getPsiElement(), CommonClassNames.JAVA_UTIL_COLLECTION)) {
-                    // 参数是 List<User>
-                    List<String> itermRequiredList = new LinkedList<>();
-                    Map<String, Object> iterm = new LinkedHashMap<>();
-                    Map<String, Object> itermProperties = new LinkedHashMap<>();
-                    buildProperties(itermRequiredList, itermProperties, body.getChildList());
-                    iterm.put("type", "object");
-                    iterm.put("required", itermRequiredList);
-                    iterm.put("description", body.getType());
-                    iterm.put("properties", itermProperties);
-
-                    innerProperties.put("type", "array");
-                    innerProperties.put("description", body.getType());
-                    innerProperties.put("items", iterm);
-                } else {
-                    // InheritanceUtil.isInheritor(type, CommonClassNames.JAVA_UTIL_MAP)
-                    List<String> objectRequiredList = new LinkedList<>();
-                    Map<String, Object> objectProperties = new LinkedHashMap<>();
-
-                    buildProperties(objectRequiredList, objectProperties, body.getChildList());
-                    innerProperties.put("type", "object");
-                    innerProperties.put("required", objectRequiredList);
-                    innerProperties.put("description", body.getType());
-                    innerProperties.put("properties", objectProperties);
-
-                }
-
-            } else {
-                // 基础类型
-                innerProperties.put("type", body.getType());
-                innerProperties.put("description", body.getDesc());
             }
-            // 是否必填
+
             if (body.getRequired()) {
                 requiredList.add(body.getName());
             }

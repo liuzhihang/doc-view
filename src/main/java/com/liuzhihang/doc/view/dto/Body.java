@@ -16,6 +16,12 @@ import java.util.List;
 @Setter
 public class Body {
 
+    public enum SchemaType {
+        SCALAR,
+        OBJECT,
+        ARRAY
+    }
+
     /**
      * 参数的 psiElement
      */
@@ -43,6 +49,11 @@ public class Body {
      * 类型
      */
     private String type;
+
+    /**
+     * PSI-free schema shape used by integrations.
+     */
+    private SchemaType schemaType;
 
     /**
      * since

@@ -51,6 +51,7 @@ public class ParamPsiUtils {
         body.setName(DocViewUtils.fieldName(field));
         body.setPsiElement(field);
         body.setType(type.getPresentableText());
+        body.setSchemaType(Body.SchemaType.SCALAR);
         body.setDesc(DocViewUtils.fieldDesc(field));
         PsiField documentationField = DependencySourceComments.documentationField(field);
         body.setSince(CustomPsiCommentUtils.tagDocComment(documentationField.getDocComment(), "since"));
@@ -94,6 +95,7 @@ public class ParamPsiUtils {
         DtoParsingContext childContext;
         // List Set or HashSet
         if (InheritanceUtil.isInheritor(type, CommonClassNames.JAVA_UTIL_COLLECTION)) {
+            body.setSchemaType(Body.SchemaType.ARRAY);
 
             PsiType iterableType = PsiUtil.extractIterableTypeParameter(type, false);
 
@@ -128,6 +130,7 @@ public class ParamPsiUtils {
             }
 
             buildFieldGenericsBody("key", matKeyClass, body).setMap(true);
+            body.setSchemaType(Body.SchemaType.OBJECT);
 
             // Value
             PsiType matValueType = PsiUtil.substituteTypeParameter(type, CommonClassNames.JAVA_UTIL_MAP, 1, false);
@@ -174,6 +177,9 @@ public class ParamPsiUtils {
             if (!DocViewUtils.isExcludeField(psiField)) {
                 buildBodyParam(psiField, fieldGenericsMap, parentBody, parentChildPair, childContext);
             }
+        }
+        if (parentBody == body && !body.getChildList().isEmpty()) {
+            body.setSchemaType(Body.SchemaType.OBJECT);
         }
 
     }
@@ -247,6 +253,13 @@ public class ParamPsiUtils {
         listBody.setName(name);
         listBody.setPsiElement(genericsClass);
         listBody.setType(genericsClass.getName());
+        listBody.setSchemaType(
+                InheritanceUtil.isInheritor(genericsClass, CommonClassNames.JAVA_UTIL_COLLECTION)
+                        ? Body.SchemaType.ARRAY
+                        : FieldTypeConstant.FIELD_TYPE.containsKey(genericsClass.getName())
+                        || genericsClass.isEnum() || genericsClass.isInterface() || genericsClass.isAnnotationType()
+                        ? Body.SchemaType.SCALAR
+                        : Body.SchemaType.OBJECT);
         listBody.setDesc("");
         listBody.setParent(parent);
 
@@ -447,19 +460,29 @@ public class ParamPsiUtils {
 
                 fieldMap.put(name, hashMap);
 
-            } else if (psiClass.isEnum() || psiClass.isInterface() || psiClass.isAnnotationType()) {
-                // enum or interface
-                fieldMap.put(name, "");
             } else {
 
                 // 参数类型为对象 校验是否递归
                 PsiClass classInType = PsiUtil.resolveClassInType(type);
-
-                LinkedList<String> temp = new LinkedList<>(qualifiedNameList);
-                if (classInType != null && (hasContainQualifiedName(temp, classInType.getQualifiedName()) || temp.size() >= DEFAULT_MAX_SCHEMA_DEPTH)) {
-                    fieldMap.put(name, "Object for " + classInType.getName());
+                if (classInType != null && classInType.isEnum()) {
+                    String enumValue = Arrays.stream(classInType.getFields())
+                            .filter(PsiEnumConstant.class::isInstance)
+                            .map(PsiField::getName)
+                            .findFirst()
+                            .orElse("");
+                    fieldMap.put(name, enumValue);
+                } else if (classInType != null
+                        && (classInType.isInterface() || classInType.isAnnotationType())) {
+                    fieldMap.put(name, "");
                 } else {
-                    fieldMap.put(name, getFieldsAndDefaultValue(PsiUtil.resolveClassInType(type), CustomPsiUtils.getGenericsMap((PsiClassType) type), temp));
+                    LinkedList<String> temp = new LinkedList<>(qualifiedNameList);
+                    if (classInType != null && (hasContainQualifiedName(temp, classInType.getQualifiedName())
+                            || temp.size() >= DEFAULT_MAX_SCHEMA_DEPTH)) {
+                        fieldMap.put(name, "Object for " + classInType.getName());
+                    } else {
+                        fieldMap.put(name, getFieldsAndDefaultValue(classInType,
+                                CustomPsiUtils.getGenericsMap((PsiClassType) type), temp));
+                    }
                 }
 
             }
@@ -514,6 +537,7 @@ public class ParamPsiUtils {
             body.setRequired(false);
             body.setName(null);
             body.setType(returnType.getPresentableText());
+            body.setSchemaType(Body.SchemaType.SCALAR);
             body.setParent(root);
             root.getChildList().add(body);
             return root;
@@ -531,6 +555,7 @@ public class ParamPsiUtils {
                     collectionBody.setName("");
                     collectionBody.setPsiElement(psiClass);
                     collectionBody.setType(returnType.getPresentableText());
+                    collectionBody.setSchemaType(Body.SchemaType.ARRAY);
                     collectionBody.setDesc("");
                     collectionBody.setParent(root);
                     root.getChildList().add(collectionBody);

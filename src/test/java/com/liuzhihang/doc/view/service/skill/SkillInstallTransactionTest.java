@@ -31,8 +31,8 @@ public class SkillInstallTransactionTest {
         SkillFixtureFactory.Fixture release = fixture("1.7.0", "user-scope");
         Map<String, byte[]> files = SkillPackageArchive.validate(release.archive(), release.manifest());
         SkillInstallTransaction transaction = new SkillInstallTransaction(CodexSkillScope.USER, home, target, store,
-                release.manifest(), files, CodexSkillInstallService.VERIFIED_CLIENT_VERSION, "1.7.0-SNAPSHOT",
-                emptyIndicator(), (path, indicator) -> true);
+                release.manifest(), files, SkillFixtureFactory.LEGACY_CLIENT, "1.7.0-SNAPSHOT",
+                emptyIndicator());
 
         SkillInstallTransaction.Outcome outcome = transaction.execute();
 
@@ -48,11 +48,11 @@ public class SkillInstallTransactionTest {
         for (CodexSkillScope scope : CodexSkillScope.values()) {
             Path owner = temporary.newFolder("isolated-" + scope.name().toLowerCase()).toPath().toRealPath();
             Path state = temporary.newFolder("isolated-state-" + scope.name().toLowerCase()).toPath().toRealPath();
-            Path target = owner.resolve(".agents/skills/doc-view");
+            Path target = scope.targetPath(owner);
             SkillInstallMetadataStore store = new SkillInstallMetadataStore(owner, scope, state);
             SkillFixtureFactory.Fixture first = fixture("1.7.0", scope.name() + "-first");
             SkillInstallTransaction.Outcome installed = scopedTransaction(scope, owner, target, store, first,
-                    phase -> {}, (path, indicator) -> true, emptyIndicator()).execute();
+                    phase -> {}, emptyIndicator()).execute();
             assertTrue(installed.committed());
             byte[] oldBody = Files.readAllBytes(target.resolve("SKILL.md"));
             SkillInstallMetadata oldMetadata = store.read().orElseThrow();
@@ -62,7 +62,7 @@ public class SkillInstallTransactionTest {
             assertThrows(com.intellij.openapi.progress.ProcessCanceledException.class,
                     () -> scopedTransaction(scope, owner, target, store, second, phase -> {
                         if (phase == SkillInstallTransaction.Phase.PREPARING) indicator.cancel();
-                    }, (path, progress) -> true, indicator).execute());
+                    }, indicator).execute());
 
             assertArrayEquals(scope + " target bytes after canceled staging", oldBody,
                     Files.readAllBytes(target.resolve("SKILL.md")));
@@ -81,7 +81,7 @@ public class SkillInstallTransactionTest {
         SkillInstallMetadataStore store = new SkillInstallMetadataStore(root, state);
         SkillFixtureFactory.Fixture first = fixture("1.7.0", "first");
 
-        SkillInstallTransaction.Outcome install = transaction(root, target, store, first, phase -> {}, (path, indicator) -> true).execute();
+        SkillInstallTransaction.Outcome install = transaction(root, target, store, first, phase -> {}).execute();
 
         assertTrue(install.committed());
         assertTrue(Files.isRegularFile(target.resolve("SKILL.md")));
@@ -91,7 +91,7 @@ public class SkillInstallTransactionTest {
         assertFalse(Files.exists(store.journalFile()));
 
         SkillFixtureFactory.Fixture second = fixture("1.7.1", "second");
-        SkillInstallTransaction.Outcome update = transaction(root, target, store, second, phase -> {}, (path, indicator) -> true).execute();
+        SkillInstallTransaction.Outcome update = transaction(root, target, store, second, phase -> {}).execute();
 
         assertTrue(update.committed());
         assertArrayEquals(second.files().get("SKILL.md"), Files.readAllBytes(target.resolve("SKILL.md")));
@@ -106,7 +106,7 @@ public class SkillInstallTransactionTest {
         Path target = root.resolve(".agents/skills/doc-view");
         SkillInstallMetadataStore store = new SkillInstallMetadataStore(root, state);
         SkillFixtureFactory.Fixture first = fixture("1.7.0", "original-managed-tree");
-        assertTrue(transaction(root, target, store, first, phase -> {}, (path, indicator) -> true)
+        assertTrue(transaction(root, target, store, first, phase -> {})
                 .execute().committed());
         Map<String, String> before = snapshotTree(target);
         byte[] oldMetadata = Files.readAllBytes(store.metadataFile());
@@ -117,7 +117,7 @@ public class SkillInstallTransactionTest {
                     if (phase == SkillInstallTransaction.Phase.READY) {
                         Files.write(target.resolve("SKILL.md"), externalEdit);
                     }
-                }, (path, indicator) -> true).execute());
+                }).execute());
 
         Map<String, String> expected = new java.util.LinkedHashMap<>(before);
         expected.put("SKILL.md", SkillReleaseManifest.sha256(externalEdit));
@@ -135,7 +135,7 @@ public class SkillInstallTransactionTest {
         Path target = root.resolve(".agents/skills/doc-view");
         SkillInstallMetadataStore store = new SkillInstallMetadataStore(root, state);
         SkillFixtureFactory.Fixture first = fixture("1.7.0", "original-managed-tree");
-        assertTrue(transaction(root, target, store, first, phase -> {}, (path, indicator) -> true)
+        assertTrue(transaction(root, target, store, first, phase -> {})
                 .execute().committed());
         Map<String, String> before = snapshotTree(target);
         byte[] oldMetadata = Files.readAllBytes(store.metadataFile());
@@ -147,7 +147,7 @@ public class SkillInstallTransactionTest {
                         Path backup = childWithPrefix(target.getParent(), ".doc-view-skill-backup-");
                         Files.write(backup.resolve("SKILL.md"), externalEdit);
                     }
-                }, (path, indicator) -> true).execute());
+                }).execute());
 
         Map<String, String> expected = new java.util.LinkedHashMap<>(before);
         expected.put("SKILL.md", SkillReleaseManifest.sha256(externalEdit));
@@ -171,7 +171,7 @@ public class SkillInstallTransactionTest {
 
         assertThrows(IOException.class, () -> transaction(root, target, store, release, phase -> {
             if (phase == SkillInstallTransaction.Phase.READY) writeTree(target, externalFiles);
-        }, (path, indicator) -> true).execute());
+        }).execute());
 
         assertEquals("The concurrent first-install tree is not replaced", snapshotTree(externalFiles), snapshotTree(target));
         assertFalse("No install record is written for a target that appeared during staging",
@@ -195,7 +195,7 @@ public class SkillInstallTransactionTest {
                 Files.move(stage, target, java.nio.file.StandardCopyOption.ATOMIC_MOVE);
                 throw new AssertionError("simulated process termination before NEW_IN_PLACE journal write");
             }
-        }, (path, indicator) -> true).execute());
+        }).execute());
 
         assertTrue(Files.exists(store.journalFile()));
         assertArrayEquals(release.files().get("SKILL.md"), Files.readAllBytes(target.resolve("SKILL.md")));
@@ -214,7 +214,7 @@ public class SkillInstallTransactionTest {
         Path target = root.resolve(".agents/skills/doc-view");
         SkillInstallMetadataStore store = new SkillInstallMetadataStore(root, state);
         SkillFixtureFactory.Fixture first = fixture("1.7.0", "original-managed-tree");
-        assertTrue(transaction(root, target, store, first, phase -> {}, (path, indicator) -> true)
+        assertTrue(transaction(root, target, store, first, phase -> {})
                 .execute().committed());
         SkillFixtureFactory.Fixture update = fixture("1.7.1", "new managed tree");
         byte[] externalEdit = "external bytes in old backup".getBytes(StandardCharsets.UTF_8);
@@ -226,7 +226,7 @@ public class SkillInstallTransactionTest {
                         backupPath[0] = childWithPrefix(target.getParent(), ".doc-view-skill-backup-");
                         Files.write(backupPath[0].resolve("SKILL.md"), externalEdit);
                     }
-                }, (path, indicator) -> true).execute());
+                }).execute());
 
         assertArrayEquals(update.files().get("SKILL.md"), Files.readAllBytes(target.resolve("SKILL.md")));
         assertTrue("New target and install record still describe the same release",
@@ -244,7 +244,7 @@ public class SkillInstallTransactionTest {
         for (CodexSkillScope scope : CodexSkillScope.values()) {
             Path owner = temporary.newFolder("protected-owner-" + scope).toPath().toRealPath();
             Path state = temporary.newFolder("protected-state-" + scope).toPath().toRealPath();
-            Path target = owner.resolve(".agents/skills/doc-view");
+            Path target = scope.targetPath(owner);
             Files.createDirectories(target);
             byte[] unmanaged = "manual file".getBytes(StandardCharsets.UTF_8);
             Files.write(target.resolve("SKILL.md"), unmanaged);
@@ -252,24 +252,21 @@ public class SkillInstallTransactionTest {
             SkillFixtureFactory.Fixture release = fixture("1.7.0", "candidate-" + scope);
 
             assertThrows(scope + " unmanaged target must be preserved", IOException.class,
-                    () -> scopedTransaction(scope, owner, target, store, release, phase -> {},
-                            (path, indicator) -> true, emptyIndicator()).execute());
+                    () -> scopedTransaction(scope, owner, target, store, release, phase -> {}, emptyIndicator()).execute());
             assertArrayEquals(scope + " unmanaged file bytes", unmanaged,
                     Files.readAllBytes(target.resolve("SKILL.md")));
 
             Files.delete(target.resolve("SKILL.md"));
             Files.delete(target);
             SkillFixtureFactory.Fixture first = fixture("1.7.0", "managed-" + scope);
-            assertTrue(scopedTransaction(scope, owner, target, store, first, phase -> {},
-                    (path, indicator) -> true, emptyIndicator()).execute().committed());
+            assertTrue(scopedTransaction(scope, owner, target, store, first, phase -> {}, emptyIndicator()).execute().committed());
             SkillInstallMetadata oldMetadata = store.read().orElseThrow();
             byte[] modified = "user edit".getBytes(StandardCharsets.UTF_8);
             Files.write(target.resolve("SKILL.md"), modified);
             SkillFixtureFactory.Fixture update = fixture("1.7.1", "updated-" + scope);
 
             assertThrows(scope + " modified target must be preserved", IOException.class,
-                    () -> scopedTransaction(scope, owner, target, store, update, phase -> {},
-                            (path, indicator) -> true, emptyIndicator()).execute());
+                    () -> scopedTransaction(scope, owner, target, store, update, phase -> {}, emptyIndicator()).execute());
             assertArrayEquals(scope + " modified file bytes", modified,
                     Files.readAllBytes(target.resolve("SKILL.md")));
             assertEquals(oldMetadata, store.read().orElseThrow());
@@ -290,8 +287,7 @@ public class SkillInstallTransactionTest {
             SkillInstallMetadataStore store = new SkillInstallMetadataStore(root, state);
             SkillFixtureFactory.Fixture release = fixture("1.7.0", "candidate-" + failurePhase);
             assertThrows(IOException.class, () -> transaction(root, target, store, release,
-                    phase -> { if (phase == failurePhase) throw new IOException("injected failure"); },
-                    (path, indicator) -> true).execute());
+                    phase -> { if (phase == failurePhase) throw new IOException("injected failure"); }).execute());
             assertFalse(Files.exists(target));
             assertFalse(Files.exists(store.metadataFile()));
             assertFalse(Files.exists(store.journalFile()));
@@ -308,7 +304,7 @@ public class SkillInstallTransactionTest {
         Path target = root.resolve(".agents/skills/doc-view");
         SkillInstallMetadataStore store = new SkillInstallMetadataStore(root, state);
         SkillFixtureFactory.Fixture first = fixture("1.7.0", "stable");
-        transaction(root, target, store, first, phase -> {}, (path, indicator) -> true).execute();
+        transaction(root, target, store, first, phase -> {}).execute();
         byte[] oldBytes = Files.readAllBytes(target.resolve("SKILL.md"));
         SkillInstallMetadata oldMetadata = store.read().orElseThrow();
         SkillFixtureFactory.Fixture second = fixture("1.7.1", "candidate");
@@ -318,7 +314,7 @@ public class SkillInstallTransactionTest {
                 assertFalse(Files.exists(target)); // two renames leave a short documented gap
                 throw new IOException("failure in rename gap");
             }
-        }, (path, indicator) -> true).execute());
+        }).execute());
 
         assertArrayEquals(oldBytes, Files.readAllBytes(target.resolve("SKILL.md")));
         assertTrue(oldMetadata.equals(store.read().orElseThrow()));
@@ -335,18 +331,16 @@ public class SkillInstallTransactionTest {
                     SkillInstallTransaction.Phase.NEW_IN_PLACE}) {
                 Path owner = temporary.newFolder("update-failure-" + scope + "-" + failurePhase).toPath().toRealPath();
                 Path state = temporary.newFolder("update-state-" + scope + "-" + failurePhase).toPath().toRealPath();
-                Path target = owner.resolve(".agents/skills/doc-view");
+                Path target = scope.targetPath(owner);
                 SkillInstallMetadataStore store = new SkillInstallMetadataStore(owner, scope, state);
                 SkillFixtureFactory.Fixture oldRelease = fixture("1.7.0", "old-" + scope + "-" + failurePhase);
-                assertTrue(scopedTransaction(scope, owner, target, store, oldRelease, phase -> {},
-                        (path, indicator) -> true, emptyIndicator()).execute().committed());
+                assertTrue(scopedTransaction(scope, owner, target, store, oldRelease, phase -> {}, emptyIndicator()).execute().committed());
                 byte[] oldBody = Files.readAllBytes(target.resolve("SKILL.md"));
                 SkillInstallMetadata oldMetadata = store.read().orElseThrow();
                 SkillFixtureFactory.Fixture newRelease = fixture("1.7.1", "new-" + scope + "-" + failurePhase);
 
                 assertThrows(IOException.class, () -> scopedTransaction(scope, owner, target, store, newRelease,
-                        phase -> { if (phase == failurePhase) throw new IOException("injected update failure"); },
-                        (path, indicator) -> true, emptyIndicator()).execute());
+                        phase -> { if (phase == failurePhase) throw new IOException("injected update failure"); }, emptyIndicator()).execute());
 
                 assertArrayEquals("old target at " + scope + "/" + failurePhase, oldBody,
                         Files.readAllBytes(target.resolve("SKILL.md")));
@@ -359,18 +353,20 @@ public class SkillInstallTransactionTest {
     }
 
     @Test
-    public void discoveryFailureRollsBackManagedUpdate() throws Exception {
+    public void failureAfterPlacementRollsBackManagedUpdate() throws Exception {
         Path root = temporary.newFolder("project").toPath().toRealPath();
         Path state = temporary.newFolder("plugin-state").toPath().toRealPath();
         Path target = root.resolve(".agents/skills/doc-view");
         SkillInstallMetadataStore store = new SkillInstallMetadataStore(root, state);
         SkillFixtureFactory.Fixture first = fixture("1.7.0", "old");
-        transaction(root, target, store, first, phase -> {}, (path, indicator) -> true).execute();
+        transaction(root, target, store, first, phase -> {}).execute();
         byte[] oldBytes = Files.readAllBytes(target.resolve("SKILL.md"));
         SkillInstallMetadata oldMetadata = store.read().orElseThrow();
         SkillFixtureFactory.Fixture second = fixture("1.7.1", "new");
 
-        assertThrows(IOException.class, () -> transaction(root, target, store, second, phase -> {}, (path, indicator) -> false).execute());
+        assertThrows(IOException.class, () -> transaction(root, target, store, second, phase -> {
+            if (phase == SkillInstallTransaction.Phase.NEW_IN_PLACE) throw new IOException("Unable to write metadata");
+        }).execute());
 
         assertArrayEquals(oldBytes, Files.readAllBytes(target.resolve("SKILL.md")));
         assertTrue(oldMetadata.equals(store.read().orElseThrow()));
@@ -382,18 +378,17 @@ public class SkillInstallTransactionTest {
         for (CodexSkillScope scope : CodexSkillScope.values()) {
             Path owner = temporary.newFolder("crashed-update-" + scope).toPath().toRealPath();
             Path state = temporary.newFolder("crashed-state-" + scope).toPath().toRealPath();
-            Path target = owner.resolve(".agents/skills/doc-view");
+            Path target = scope.targetPath(owner);
             SkillInstallMetadataStore store = new SkillInstallMetadataStore(owner, scope, state);
             SkillFixtureFactory.Fixture first = fixture("1.7.0", "old-" + scope);
-            assertTrue(scopedTransaction(scope, owner, target, store, first, phase -> {},
-                    (path, indicator) -> true, emptyIndicator()).execute().committed());
+            assertTrue(scopedTransaction(scope, owner, target, store, first, phase -> {}, emptyIndicator()).execute().committed());
             byte[] oldBytes = Files.readAllBytes(target.resolve("SKILL.md"));
             SkillInstallMetadata oldMetadata = store.read().orElseThrow();
             SkillFixtureFactory.Fixture second = fixture("1.7.1", "new-" + scope);
 
             assertThrows(AssertionError.class, () -> scopedTransaction(scope, owner, target, store, second, phase -> {
                 if (phase == SkillInstallTransaction.Phase.NEW_IN_PLACE) throw new AssertionError("simulated termination");
-            }, (path, indicator) -> true, emptyIndicator()).execute());
+            }, emptyIndicator()).execute());
             assertTrue(Files.exists(store.journalFile()));
             assertEquals(oldMetadata, store.read().orElseThrow());
 
@@ -414,11 +409,10 @@ public class SkillInstallTransactionTest {
         for (CodexSkillScope scope : CodexSkillScope.values()) {
             Path owner = temporary.newFolder("metadata-commit-" + scope).toPath().toRealPath();
             Path state = temporary.newFolder("metadata-commit-state-" + scope).toPath().toRealPath();
-            Path target = owner.resolve(".agents/skills/doc-view");
+            Path target = scope.targetPath(owner);
             SkillInstallMetadataStore originalStore = new SkillInstallMetadataStore(owner, scope, state);
             SkillFixtureFactory.Fixture oldRelease = fixture("1.7.0", "old-complete-tree-" + scope);
-            assertTrue(scopedTransaction(scope, owner, target, originalStore, oldRelease, phase -> {},
-                    (path, indicator) -> true, emptyIndicator()).execute().committed());
+            assertTrue(scopedTransaction(scope, owner, target, originalStore, oldRelease, phase -> {}, emptyIndicator()).execute().committed());
             byte[] oldBody = Files.readAllBytes(target.resolve("SKILL.md"));
             SkillInstallMetadata oldMetadata = originalStore.read().orElseThrow();
             SkillFixtureFactory.Fixture newRelease = fixture("1.7.1", "new-complete-tree-" + scope);
@@ -432,7 +426,7 @@ public class SkillInstallTransactionTest {
                             Files.createDirectory(originalStore.metadataFile());
                             Files.writeString(originalStore.metadataFile().resolve("blocker"), "injected failure");
                         }
-                    }, (path, indicator) -> true, emptyIndicator()).execute());
+                    }, emptyIndicator()).execute());
 
             assertArrayEquals(scope + " old files are restored while metadata repair is pending", oldBody,
                     Files.readAllBytes(target.resolve("SKILL.md")));
@@ -454,7 +448,7 @@ public class SkillInstallTransactionTest {
         for (CodexSkillScope scope : CodexSkillScope.values()) {
             Path owner = temporary.newFolder("locked-owner-" + scope).toPath().toRealPath();
             Path state = temporary.newFolder("locked-state-" + scope).toPath().toRealPath();
-            Path target = owner.resolve(".agents/skills/doc-view");
+            Path target = scope.targetPath(owner);
             SkillInstallMetadataStore store = new SkillInstallMetadataStore(owner, scope, state);
             SkillFixtureFactory.Fixture release = fixture("1.7.0", "locked-" + scope);
             Files.createDirectories(store.lockFile().getParent());
@@ -464,7 +458,7 @@ public class SkillInstallTransactionTest {
                  var held = channel.lock()) {
                 assertThrows(scope + " competing transaction must fail before staging",
                         IOException.class, () -> scopedTransaction(scope, owner, target,
-                                store, release, phase -> {}, (path, indicator) -> true,
+                                store, release, phase -> {},
                                 emptyIndicator()).execute());
             }
             assertFalse(Files.exists(target));
@@ -476,24 +470,22 @@ public class SkillInstallTransactionTest {
 
     private SkillInstallTransaction transaction(Path root, Path target, SkillInstallMetadataStore store,
                                                 SkillFixtureFactory.Fixture fixture,
-                                                SkillInstallTransaction.PhaseHook hook,
-                                                SkillInstallTransaction.DiscoveryVerifier discovery) throws Exception {
+                                                SkillInstallTransaction.PhaseHook hook) throws Exception {
         Map<String, byte[]> files = SkillPackageArchive.validate(fixture.archive(), fixture.manifest());
-        return new SkillInstallTransaction(root, target, store, fixture.manifest(), files,
-                CodexSkillInstallService.VERIFIED_CLIENT_VERSION, "1.7.0-SNAPSHOT",
-                emptyIndicator(), discovery, hook);
+        return new SkillInstallTransaction(CodexSkillScope.PROJECT, root, target, store, fixture.manifest(), files,
+                SkillFixtureFactory.LEGACY_CLIENT, "1.7.0-SNAPSHOT",
+                emptyIndicator(), hook);
     }
 
     private SkillInstallTransaction scopedTransaction(CodexSkillScope scope, Path owner, Path target,
                                                       SkillInstallMetadataStore store,
                                                       SkillFixtureFactory.Fixture fixture,
                                                       SkillInstallTransaction.PhaseHook hook,
-                                                      SkillInstallTransaction.DiscoveryVerifier discovery,
                                                       ProgressIndicator indicator) throws Exception {
         Map<String, byte[]> files = SkillPackageArchive.validate(fixture.archive(), fixture.manifest());
         return new SkillInstallTransaction(scope, owner, target, store, fixture.manifest(), files,
-                CodexSkillInstallService.VERIFIED_CLIENT_VERSION, "1.7.0-SNAPSHOT",
-                indicator, discovery, hook);
+                SkillFixtureFactory.LEGACY_CLIENT, "1.7.0-SNAPSHOT",
+                indicator, hook);
     }
 
     private static void assertNoTransactionDirectories(Path targetParent) throws IOException {

@@ -1,6 +1,9 @@
 package com.liuzhihang.doc.view.contract;
 
 import com.intellij.ide.ui.search.SearchableOptionProcessor;
+import com.intellij.openapi.options.Configurable;
+import com.intellij.openapi.options.ConfigurableGroup;
+import com.intellij.openapi.options.SearchableConfigurable;
 import com.intellij.openapi.project.Project;
 import com.intellij.testFramework.fixtures.LightJavaCodeInsightFixtureTestCase;
 import com.intellij.testFramework.EdtTestUtil;
@@ -15,12 +18,15 @@ import com.liuzhihang.doc.view.config.DocViewSearchableOptionContributor;
 import com.liuzhihang.doc.view.config.GenerationRulesConfigurable;
 import com.liuzhihang.doc.view.config.IntegrationSettingsConfigurable;
 import com.liuzhihang.doc.view.config.ShowDocSettings;
+import com.liuzhihang.doc.view.config.ShowDocSettingsConfigurable;
 import com.liuzhihang.doc.view.config.Settings;
 import com.liuzhihang.doc.view.config.SettingsConfigurable;
 import com.liuzhihang.doc.view.config.TemplateConfigurable;
 import com.liuzhihang.doc.view.config.TemplateSettings;
 import com.liuzhihang.doc.view.config.YApiSettings;
+import com.liuzhihang.doc.view.config.YApiSettingsConfigurable;
 import com.liuzhihang.doc.view.config.YuQueSettings;
+import com.liuzhihang.doc.view.config.YuQueSettingsConfigurable;
 import com.liuzhihang.doc.view.ui.ShowDocSettingForm;
 import com.liuzhihang.doc.view.ui.TemplateSettingForm;
 import com.liuzhihang.doc.view.ui.YApiSettingForm;
@@ -39,6 +45,8 @@ import java.util.List;
 import java.util.Map;
 import javax.xml.parsers.DocumentBuilderFactory;
 
+import org.jetbrains.concurrency.Promise;
+import org.jetbrains.concurrency.Promises;
 import org.w3c.dom.Document;
 import org.w3c.dom.Element;
 import org.w3c.dom.NodeList;
@@ -103,6 +111,44 @@ public final class ConfigurationExperienceTest extends LightJavaCodeInsightFixtu
         assertEquals("A public searchable-options contributor must be registered", 1, contributors.getLength());
         assertEquals("com.liuzhihang.doc.view.config.DocViewSearchableOptionContributor",
                 ((Element) contributors.item(0)).getAttribute("implementation"));
+    }
+
+    public void testPlatformSelectionUsesTheOpenSettingsModel() throws Exception {
+        Configurable[] destinations = {
+                new YApiSettingsConfigurable(getProject()),
+                new ShowDocSettingsConfigurable(getProject()),
+                new YuQueSettingsConfigurable(getProject())
+        };
+        var group = new ConfigurableGroup() {
+            @Override public String getDisplayName() { return "Integration destinations"; }
+            @Override public Configurable[] getConfigurables() { return destinations; }
+        };
+        List<Configurable> selected = new ArrayList<>();
+        var context = new com.intellij.openapi.options.ex.Settings(List.of(group)) {
+            @Override
+            protected Promise<Object> selectImpl(
+                    Configurable destination) {
+                selected.add(destination);
+                return Promises.resolvedPromise();
+            }
+
+            @Override
+            protected Configurable getConfigurableWithInitializedUiComponentImpl(
+                    Configurable destination, boolean focus) {
+                return destination;
+            }
+
+            @Override protected void checkModifiedImpl(Configurable page) {}
+            @Override protected void setSearchText(String text) {}
+        };
+        Method navigate = IntegrationSettingsConfigurable.class.getDeclaredMethod("selectPlatform",
+                com.intellij.openapi.options.ex.Settings.class, String.class);
+        navigate.setAccessible(true);
+        for (var destination : destinations) {
+            String id = ((SearchableConfigurable) destination).getId();
+            navigate.invoke(null, context, id);
+        }
+        assertEquals(List.of(destinations), selected);
     }
 
     public void testUnusedSettingsAreRemovedButActiveParameterFilterRemains() {

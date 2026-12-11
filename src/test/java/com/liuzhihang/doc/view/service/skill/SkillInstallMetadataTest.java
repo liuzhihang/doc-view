@@ -29,40 +29,38 @@ public class SkillInstallMetadataTest {
         SkillFixtureFactory.Fixture fixture = SkillFixtureFactory.fixture("1.7.0",
                 Map.of("SKILL.md", "name: doc-view\n".getBytes(StandardCharsets.UTF_8)));
         SkillInstallMetadata metadata = SkillInstallMetadata.from(fixture.manifest(),
-                CodexSkillInstallService.VERIFIED_CLIENT_VERSION, "/project/.agents/skills/doc-view", Instant.EPOCH);
+                SkillFixtureFactory.LEGACY_CLIENT, "/project/.agents/skills/doc-view", Instant.EPOCH);
 
         assertEquals(metadata, SkillInstallMetadata.parse(metadata.encode()));
         assertEquals(CodexSkillScope.PROJECT, SkillInstallMetadata.parse(metadata.encode()).scope());
     }
 
     @Test
-    public void rejectsMalformedMetadataAndUnsupportedClientVersion() throws Exception {
+    public void rejectsMalformedMetadataAndClientVersion() throws Exception {
         SkillFixtureFactory.Fixture fixture = SkillFixtureFactory.fixture("1.7.0",
                 Map.of("SKILL.md", "name: doc-view\n".getBytes(StandardCharsets.UTF_8)));
         SkillInstallMetadata valid = SkillInstallMetadata.from(fixture.manifest(),
-                CodexSkillInstallService.VERIFIED_CLIENT_VERSION, "/project/.agents/skills/doc-view", Instant.EPOCH);
+                SkillFixtureFactory.LEGACY_CLIENT, "/project/.agents/skills/doc-view", Instant.EPOCH);
         String json = new String(valid.encode(), StandardCharsets.UTF_8)
-                .replace(CodexSkillInstallService.VERIFIED_CLIENT_VERSION, "codex-cli unknown");
+                .replace(SkillFixtureFactory.LEGACY_CLIENT, "codex-cli unknown");
 
         assertThrows(IOException.class, () -> SkillInstallMetadata.parse(json.getBytes(StandardCharsets.UTF_8)));
         assertThrows(IOException.class, () -> SkillInstallMetadata.parse("{}".getBytes(StandardCharsets.UTF_8)));
     }
 
     @Test
-    public void readsRecordedInstallVersionsAcrossTheVerifiedClientUpgrade() throws Exception {
+    public void readsEmptyAndDifferentRecordedClientVersions() throws Exception {
         SkillFixtureFactory.Fixture fixture = SkillFixtureFactory.fixture("1.7.0",
                 Map.of("SKILL.md", "name: doc-view\n".getBytes(StandardCharsets.UTF_8)));
         for (CodexSkillScope scope : CodexSkillScope.values()) {
             for (String recordedVersion : java.util.List.of(
-                    "codex-cli 0.167.0-alpha.4.1", "codex-cli 0.169.0-alpha.11.1")) {
+                    "", "codex-cli 0.167.0-alpha.4.1", "codex-cli 0.169.0-alpha.11.1",
+                    "codex-cli 0.171.0-alpha.13.2", "codex-cli 0.172.0")) {
                 SkillInstallMetadata metadata = SkillInstallMetadata.from(scope, fixture.manifest(),
                         recordedVersion, "/fixture/.agents/skills/doc-view", Instant.EPOCH);
                 assertEquals(metadata, SkillInstallMetadata.parse(metadata.encode()));
             }
         }
-        SkillInstallMetadata unverified = SkillInstallMetadata.from(fixture.manifest(),
-                "codex-cli 0.168.0", "/fixture/.agents/skills/doc-view", Instant.EPOCH);
-        assertThrows(IOException.class, () -> SkillInstallMetadata.parse(unverified.encode()));
     }
 
     @Test
@@ -108,9 +106,9 @@ public class SkillInstallMetadataTest {
         SkillFixtureFactory.Fixture release = SkillFixtureFactory.fixture("1.7.0",
                 Map.of("SKILL.md", "name: doc-view\n".getBytes(StandardCharsets.UTF_8)));
         SkillInstallMetadata userMetadata = SkillInstallMetadata.from(CodexSkillScope.USER, release.manifest(),
-                CodexSkillInstallService.VERIFIED_CLIENT_VERSION, userTarget.toString(), Instant.EPOCH);
+                SkillFixtureFactory.LEGACY_CLIENT, userTarget.toString(), Instant.EPOCH);
         SkillInstallMetadata projectMetadata = SkillInstallMetadata.from(CodexSkillScope.PROJECT, release.manifest(),
-                CodexSkillInstallService.VERIFIED_CLIENT_VERSION, projectTarget.toString(), Instant.EPOCH);
+                SkillFixtureFactory.LEGACY_CLIENT, projectTarget.toString(), Instant.EPOCH);
 
         SkillInstallMetadataStore firstUserStore = new SkillInstallMetadataStore(home, CodexSkillScope.USER, state);
         SkillInstallMetadataStore firstProjectStore = new SkillInstallMetadataStore(project,
@@ -199,7 +197,7 @@ public class SkillInstallMetadataTest {
         assertThrows(IOException.class, () -> store.write(SkillInstallMetadata.from(
                 SkillFixtureFactory.fixture("1.7.0", Map.of("SKILL.md", "name: doc-view\n"
                         .getBytes(StandardCharsets.UTF_8))).manifest(),
-                CodexSkillInstallService.VERIFIED_CLIENT_VERSION,
+                SkillFixtureFactory.LEGACY_CLIENT,
                 home.resolve(".agents/skills/doc-view").toString(), Instant.EPOCH)));
         assertArrayEquals(externalBytes, Files.readAllBytes(external));
     }

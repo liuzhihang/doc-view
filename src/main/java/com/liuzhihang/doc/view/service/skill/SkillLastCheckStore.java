@@ -12,7 +12,7 @@ import java.time.Instant;
 import java.util.Optional;
 import java.util.Set;
 
-/** Stores only the last successful release-check time, separately from the install record. */
+/** Stores only the last successful local Skill check time, separately from the install record. */
 final class SkillLastCheckStore {
     private static final int MAX_BYTES = 4096;
     private final Path file;

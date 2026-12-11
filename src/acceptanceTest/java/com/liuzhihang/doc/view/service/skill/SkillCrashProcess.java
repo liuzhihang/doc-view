@@ -1,35 +1,45 @@
 package com.liuzhihang.doc.view.service.skill;
 
-import com.intellij.openapi.progress.EmptyProgressIndicator;
 import com.intellij.openapi.application.ModalityState;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.charset.StandardCharsets;
-import java.util.LinkedHashMap;
+import com.intellij.openapi.progress.EmptyProgressIndicator;
+import com.liuzhihang.doc.view.DocViewBuildInfo;
 
-/** Test-only child JVM. Exits without finally/rollback to exercise the durable journal. */
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
+
+/** Test-only child JVM. Halts without rollback so the production restore API can recover the journal. */
 public final class SkillCrashProcess {
+    private static final String BASELINE_MARKER =
+            "\n<!-- Isolated crash recovery baseline. -->\n";
+    private static final String UPDATE_MARKER =
+            "\n<!-- Isolated crash recovery update. -->\n";
+
     public static void main(String[] args) throws Exception {
         CodexSkillScope scope = CodexSkillScope.valueOf(args[0]);
         Path owner = Path.of(args[1]).toRealPath();
-        Path target = owner.resolve(".agents/skills/doc-view");
+        Path target = scope.targetPath(owner);
         SkillInstallMetadataStore store = new SkillInstallMetadataStore(owner, scope, Path.of(args[2]));
-        SkillReleaseManifest manifest = SkillReleaseManifest.parse(Files.readAllBytes(Path.of(args[3])));
-        var files = SkillPackageArchive.validate(Files.readAllBytes(Path.of(args[4])), manifest);
-        var installed = new SkillInstallTransaction(scope, owner, target, store, manifest, files,
-                CodexClientProbe.SUPPORTED_VERSION, "1.7.0-SNAPSHOT", new EmptyProgressIndicator(ModalityState.nonModal()),
-                (file, progress) -> true).execute();
+        SkillFixtureFactory.Fixture baseline = SkillFixtureFactory.fixture("1.7.1",
+                markedFiles(BundledSkillPackage.load().files(), BASELINE_MARKER));
+        var indicator = new EmptyProgressIndicator(ModalityState.nonModal());
+        var installed = new SkillInstallTransaction(scope, owner, target, store, baseline.manifest(),
+                baseline.files(), "", DocViewBuildInfo.version(), indicator).execute();
         if (!installed.committed()) throw new IllegalStateException("Baseline install failed");
-        var changed = new LinkedHashMap<>(files);
-        changed.put("SKILL.md", (new String(files.get("SKILL.md"), StandardCharsets.UTF_8)
-                + "\n<!-- Child JVM crash fixture update. -->\n").getBytes(StandardCharsets.UTF_8));
-        var newer = SkillFixtureFactory.fixture("1.7.1", changed);
-        SkillInstallTransaction.Phase stop = SkillInstallTransaction.Phase.valueOf(args[5]);
-        new SkillInstallTransaction(scope, owner, target, store, newer.manifest(), newer.files(),
-                CodexClientProbe.SUPPORTED_VERSION, "1.7.0-SNAPSHOT", new EmptyProgressIndicator(ModalityState.nonModal()),
-                (file, progress) -> true, phase -> {
+
+        SkillFixtureFactory.Fixture update = SkillFixtureFactory.fixture("1.7.2",
+                markedFiles(baseline.files(), UPDATE_MARKER));
+        SkillInstallTransaction.Phase stop = SkillInstallTransaction.Phase.valueOf(args[3]);
+        new SkillInstallTransaction(scope, owner, target, store, update.manifest(), update.files(),
+                "", DocViewBuildInfo.version(), indicator, phase -> {
                     if (phase == stop) Runtime.getRuntime().halt(73);
                 }).execute();
         throw new IllegalStateException("Crash phase was not reached");
+    }
+
+    private static java.util.Map<String, byte[]> markedFiles(java.util.Map<String, byte[]> files, String marker) {
+        java.util.Map<String, byte[]> result = new java.util.LinkedHashMap<>(files);
+        String skill = new String(result.get("SKILL.md"), StandardCharsets.UTF_8) + marker;
+        result.put("SKILL.md", skill.getBytes(StandardCharsets.UTF_8));
+        return result;
     }
 }
