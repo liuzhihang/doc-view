@@ -60,7 +60,7 @@ Codex 诊断由用户显式触发，候选程序由调用方提供。诊断读�
 
 过去通过外部 release source 测试的 archive 下载、离线重试与发布资产核验属于旧流程历史；其包格式工具、SHA-256 资料和各版本验收记录仍保留在本文下方。它们不属于当前内置来源 opt-in 套件的验证范围。
 
-## 重跑内置 Skill 与进程恢复 opt-in 验收（未发布 Change 1）
+## 重跑内置 Skill 与进程恢复 opt-in 验收
 
 使用当前源码编译的测试类和 Java 25 显式运行。`DOC_VIEW_ACCEPTANCE_CODEX` 必须指向可执行文件的绝对路径；真实客户端需为 Codex CLI `0.171.0` 或更高版本，预发布后缀按数字版本部分判定。此命令不再读取外部 manifest 或 archive：
 
@@ -72,7 +72,9 @@ env \
     --tests '*CodexSkillReleaseAcceptanceTest' --rerun-tasks --no-build-cache --no-parallel
 ~~~
 
-`real-codex-lifecycle.json` 记录两个 Codex 范围各自的本地检查、显式版本诊断、内置首次安装、更新后真实 `skills/list` 发现和用户修改保护（共 10 条场景记录）。`jvm-crash-recovery.json` 记录两范围各三个崩溃阶段及生产恢复 API 的结果（共 6 个独立子 JVM）。测试只写入新建的输出根、临时项目、隔离 HOME 和临时 metadata；Codex 子进程由探测器清空继承环境并使用隔离的 HOME / `CODEX_HOME`，不读取真实凭据。测试本身不配置 GitHub source 或 HTTP 请求。测试未运行前不应将上述场景描述为已通过。
+`real-codex-lifecycle.json` 记录两个 Codex 范围各自的本地检查、显式版本诊断、内置首次安装、更新后真实 `skills/list` 发现和用户修改保护（共 10 条场景记录）。`jvm-crash-recovery.json` 记录两范围各三个崩溃阶段及生产恢复 API 的结果（共 6 个独立子 JVM）。测试的项目、metadata 与 `CODEX_HOME` 均使用临时目录，无 GitHub 发行源调用。
+
+Windows 上的真实全局发现使用系统账户配置文件。请在一次性 Windows 用户或全新托管 runner 上运行，并将 `DOC_VIEW_ACCEPTANCE_WINDOWS_PROFILE` 设为当前账户的原生完整目录。测试拒绝已有 `.agents` 的账户。该测试会在一次性账户根目录中写入测试 Skill；进程崩溃恢复仍使用单独的临时目录。
 
 GitHub 正式 release 资产的可重复打包、manifest 与 archive 校验仍使用本文前面的 `package_skill.py` 工具说明；保留该流程便于核验历史发行物，但当前设置页的安装、更新和恢复不再下载这些资产。
 

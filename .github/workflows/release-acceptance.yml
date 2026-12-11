@@ -54,6 +54,7 @@ jobs:
           [IO.File]::WriteAllText($acceptance, $fixture)
           & $gradle -I .github/skill-ci-mirror.init.gradle -I .github/skill-portable.init.gradle --no-daemon --no-build-cache --no-configuration-cache --no-parallel stagePortableSkillAcceptance
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($IsWindows) { $env:DOC_VIEW_ACCEPTANCE_WINDOWS_PROFILE = [Environment]::GetFolderPath('UserProfile') }
           $testRoot = 'com.liuzhihang.doc.view.service.skill.'
           $classPath = (Resolve-Path 'build/portable-skill-runtime.jar').Path
           $names = @('CodexSkillReleaseAcceptanceTest','CodexSkillTargetTest','SkillInstallMetadataTest','SkillInstallTransactionTest') | ForEach-Object { $testRoot + $_ }
