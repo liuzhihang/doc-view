@@ -10,4 +10,4 @@
 ## 2. 验收
 
 - [x] 2.1 运行 `openspec validate fix-critical-edt-ui-and-parsing-bugs --strict` 和 `./gradlew test verifyPluginProjectConfiguration buildPlugin verifyPlugin --rerun-tasks --no-build-cache --no-parallel`，记录结果。
-- [ ] 2.2 原生 IDEA 验证平台导航、重载预览、取消和双项目隔离。
+- [x] 2.2 原生 IDEA 验证平台导航、重载预览、取消和双项目隔离。

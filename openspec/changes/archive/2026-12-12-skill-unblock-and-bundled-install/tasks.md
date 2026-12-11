@@ -14,5 +14,5 @@
 ## 3. 集成验证
 
 - [x] 3.1 执行 `openspec validate skill-unblock-and-bundled-install --strict`、`git diff --check` 和 `./gradlew test verifyPluginProjectConfiguration buildPlugin verifyPlugin --rerun-tasks --no-build-cache --no-parallel`，从最终 JAR 读回打包资源。
-- [ ] 3.2 在隔离 IDEA IU `263.7307.200` 使用真实 Codex `0.171.0+` 验证双范围诊断和安装、更新、恢复；在查找不到 Codex 且网络不可达的隔离实例重复双范围文件操作，记录零 Skill 网络请求及文件读回。
-- [ ] 3.3 核对 Windows、Linux 本地路径及文件操作；记录实测平台、客户端原生发现覆盖和未覆盖项。
+- [x] 3.2 在隔离 IDEA IU `263.7307.200` 使用真实 Codex `0.171.0+` 验证双范围诊断和安装、更新、恢复；在查找不到 Codex 且网络不可达的隔离实例重复双范围文件操作，记录零 Skill 网络请求及文件读回。
+- [x] 3.3 核对 Windows、Linux 本地路径及文件操作；记录实测平台、客户端原生发现覆盖和未覆盖项。

@@ -24,4 +24,13 @@
 
 ## 累计候选的双项目验证
 
-2026-12-02，两个隔离的 IDEA 项目同时打开，相同限定类名与相同路由分别生成 4 个和 3 个接口。两个实体 JSON 分别只包含 northCode 和 southCode，证据位于 `/private/tmp/doc-view-roadmap.KZZq26U3/native-8-r2/project-isolation.json`。在 Change 7 候选上从重载预览执行一次 YApi 回环批量上传，三个请求成功并收到一条汇总；日志见 [Change 7](../http-client-curl-and-upload-ux/verification.md)。原生上传准备阶段的取消还需在有足够 PSI 工作量的目录重测，自动化已覆盖取消和后台 read access。
+2026-12-02，两个隔离的 IDEA 项目同时打开，相同限定类名与相同路由分别生成 4 个和 3 个接口。两个实体 JSON 分别只包含 northCode 和 southCode。当时还在累计候选上完成了 YApi 回环批量上传。下列记录使用只包含 Change 1–2 的正式发行包。
+
+## 1.7.3 发行包的原生复测
+
+2026-12-12，在 macOS Apple Silicon 上使用 IDEA IU `263.7307.200` 和 1.7.3 发行包。
+
+- 从 Platform Integrations 的 YApi、ShowDoc、YuQue 卡片进入对应页面，三个均在同一个 IDEA Settings 窗口内切换。
+- 同一个 `example.CustomerController` 的两个 `customer` 重载可分别选中，正文按选中行切换到 `/customers/{id}` 和 `/customers/by-name/{name}`。同时打开的 North、South 两个项目使用相同限定类名与路由，预览分别只出现各自的 `northCode` 或 `southCode`，并保留嵌套 `address.street`。
+- North 目录含 3,002 个端点。从目录工具栏执行 Upload to YApi，使用仅监听回环的测试调试器在 `RootNode.docViewList` 入口暂停后台准备线程。IDE 窗口保持可操作，点击后台 Processes 面板的 Cancel 后显示 Stopping，恢复线程后任务退出。回环服务访问记录总数在取消前后相同，取消产生 0 个请求。
+- 随后从 South 的重载预览执行 Upload All。回环服务收到两个读请求和两个保存请求，两个保存分别对应两条重载路由，均包含 `southCode` 和嵌套 `address.street`，均无 `northCode`。南北项目使用隔离的设置和合成凭据。

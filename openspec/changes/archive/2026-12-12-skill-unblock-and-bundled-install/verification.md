@@ -35,3 +35,19 @@
 2026-12-02，隔离 macOS IDEA IU 263.7307.200 装入最终累计候选。在中文 MCP / AI 设置中，standalone Codex 0.172.0 对项目与临时全局范围分别返回已发现所选路径的 Skill。空目标安装后，关闭测试 IDEA，由独立测试 JVM 在项目 `OLD_BACKED_UP` 和全局 `NEW_IN_PLACE` 两个阶段退出并保留事务记录。重启 IDEA 后分别点击恢复，界面均回到完整的 1.7.1，再各自点击更新回到 1.7.2。两个事务记录均已清除，两个 SKILL.md 与累计候选 JAR 中的文件逐字节相同，SHA-256 为 `43532272a25945ffe6573ab5052a559d069ca966ceb9c8949aea8c1803f8c073`。证据为 `/private/tmp/doc-view-roadmap.KZZq26U3/native-8-r2/skill-recovery-verification.json`。
 
 无 CLI 且禁外网的 profile 已原生实测安装、更新和诊断。其重启恢复由独立进程的自动化事务验收覆盖，原生无 CLI profile 的恢复与 Windows、Linux 和其余 Agent 的原生发现仍待测。
+
+## 1.7.3 发行包的 macOS 复测
+
+2026-12-12，在 Apple Silicon 上使用 IDEA IU `263.7307.200` 和实际 1.7.3 发行包。JAR SHA-256 为 `63d92a2710cb4711a665263ba0ba4cc1958ebe5b34705e2b5812aa053623e6c6`。
+
+- 无 CLI 配置拒绝回环和外网 TCP，外网探针返回 `EPERM`，设置页报告找不到 Codex。在 Current project 和 Global 分别完成空目录安装、重启后恢复 1.7.1、重新更新到 1.7.3。
+- 有 CLI 配置只允许回环，真实 standalone `codex-cli 0.172.0` 在两个范围均报告发现了所选路径。两处也通过安装、重启恢复和更新。每次重启前由独立测试 JVM 在真实目录事务的 `OLD_BACKED_UP`（项目）和 `NEW_IN_PLACE`（全局）阶段退出，IDE 设置页分别恢复完整的 1.7.1；更新后 journal 清除。
+- 两种配置均从安装文件和记录读回版本与实际路径。更新后的 `SKILL.md` 与 JAR 字节相同，两范围分别占用独立根目录。Skill 安装、恢复和更新没有访问网络；可选 Codex 诊断只启动本地 CLI。发往旧 GitHub Skill 源的调用计数为 0。
+
+## 1.7.3 跨系统文件和客户端验收
+
+使用同一候选源码、IDEA SDK 和 0.172.0 官方命令行程序，在 GitHub Actions 的原生操作系统上运行独立 JUnit 测试。通过清单 JAR 缩短 JVM 启动参数，以薄应用层测试替身提供后台线程与 modality，验证真实文件系统、生产服务和真实 Codex `skills/list`。交互式 IDEA 界面的验证记录见上节。
+
+- Ubuntu 24.04 x64 和 Windows Server 2025 x64 各执行 30 项测试，全部通过。真实 Codex 在项目与全局各通过安装、更新、精确路径发现和冲突保护等 5 个检查。两个范围在 `READY`、`OLD_BACKED_UP`、`NEW_IN_PLACE` 中分别由独立子 JVM 硬退出，每个系统的 6 个场景均恢复完整文件与 metadata。 [跨平台任务与报告](https://github.com/liuzhihang/doc-view/actions/runs/48855511803)
+- Windows 首轮已通过文件事务恢复，发现检查在临时 HOME 未返回全局目标；复跑在一次性 Windows runner 的原生用户配置目录完成真实发现。跨系统快照的测试断言也统一相对路径分隔符，以比较同名目录项。修正验证代码后，本机 588 项全量、配置检查、构建、Verifier 均复跑通过，1.7.3 ZIP 与原生实测包字节一致。
+- Claude Code、Antigravity 的预设路径有自动检查；Claude Code、Cursor、Antigravity、Windsurf 的客户端实际发现未执行。Windows 与 Linux 复测使用真实 CLI 和文件系统，IDEA 图形界面实测在 macOS 上完成。

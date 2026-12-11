@@ -8,8 +8,8 @@ Service，并提供 Markdown 预览、复制、导出，以及上传到 YApi、S
 - 当前开发基线生产代码：Java 25 / classfile major 69；旧发布版本使用 Java 21，升级验收见对应 change
 - 构建系统：Gradle 9.5.0
 - IntelliJ Platform Gradle Plugin：`org.jetbrains.intellij.platform` 2.17.0
-- 当前开发基线目标平台：IntelliJ IDEA IU `263.7307.200`；1.7.2 候选最低 build 同值。构建、Verifier 已通过，最终版本全量测试与原生矩阵见对应 change，未来 build 尚未验证
-- 插件构建版本：1.7.2；公开渠道与验证状态见 [1.7.2 发布记录](docs/release-1.7.2.md)
+- 当前开发基线和最低支持平台：IntelliJ IDEA IU `263.7307.200`。本版 Verifier 和原生验收使用同一 build；未来 build 尚未验证
+- 插件构建版本：1.7.3；验证范围见 [1.7.3 发布验收](docs/release-1.7.3.md)
 - Bundled plugin：Java、XML、Markdown（欢迎页另依赖 JCEF module）
 - 主包名：`com.liuzhihang.doc.view`
 
