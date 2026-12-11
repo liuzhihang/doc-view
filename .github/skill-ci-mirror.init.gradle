@@ -17,3 +17,14 @@ beforeProject { project ->
         }
     }
 }
+
+gradle.projectsEvaluated {
+    def project = gradle.rootProject
+    project.tasks.named('test') {
+        jvmArgumentProviders.add({
+            def loader = project.intellijPlatform.platformPath.resolve('lib/platform-loader.jar').toFile()
+            assert loader.isFile(): "Missing test bootstrap loader: $loader"
+            return ["-Xbootclasspath/a:${loader.absolutePath}", '--add-exports=java.base/sun.nio.fs=ALL-UNNAMED']
+        } as org.gradle.process.CommandLineArgumentProvider)
+    }
+}
