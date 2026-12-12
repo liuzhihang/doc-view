@@ -10,6 +10,11 @@ import lombok.Data;
 @Data
 public class Param {
 
+    public enum Location { PATH, QUERY, FORM, OMITTED }
+
+    /** Transport binding captured during PSI parsing, independent of the documented display name. */
+    private Location location = Location.QUERY;
+    private String bindingName;
 
     /**
      * 参数的 psiElement

@@ -57,7 +57,7 @@ import static com.liuzhihang.doc.view.constant.MethodConstant.PUT;
  */
 public class SpringPsiUtils extends ParamPsiUtils {
 
-    private static final Set<String> NON_FORM_BINDINGS = Set.of(SpringConstant.COOKIE_VALUE,
+    private static final Set<String> OTHER_BINDINGS = Set.of(SpringConstant.COOKIE_VALUE,
             SpringConstant.REQUEST_ATTRIBUTE, SpringConstant.SESSION_ATTRIBUTE, SpringConstant.MATRIX_VARIABLE,
             SpringConstant.REQUEST_PART);
 
@@ -307,7 +307,9 @@ public class SpringPsiUtils extends ParamPsiUtils {
 
             Header header = new Header();
             header.setRequired(isParameterRequired(parameter));
-            header.setName(parameterName(parameter));
+            String alias = bindingAlias(parameter);
+            header.setName(parameterName(parameter, alias));
+            header.setBindingName(StringUtils.defaultIfBlank(alias, parameter.getName()));
 
             String description = parameterMetadata(parameter, "description");
             if (description != null) {
@@ -347,14 +349,15 @@ public class SpringPsiUtils extends ParamPsiUtils {
             }
             if (AnnotationUtil.isAnnotated(parameter, SpringConstant.REQUEST_PARAM, 0)) {
                 requestParam = true;
-            } else if (!AnnotationUtil.isAnnotated(parameter, NON_FORM_BINDINGS, 0)) {
+            } else if (!AnnotationUtil.isAnnotated(parameter, OTHER_BINDINGS, 0)) {
                 // The legacy unannotated form object still contributes a body.
                 return true;
             }
         }
-        if (!requestParam) {
-            return false;
-        }
+        return requestParam && consumesForm(method);
+    }
+
+    private static boolean consumesForm(PsiMethod method) {
         String consumes = firstDeclaredString(AnnotationUtil.findAnnotation(method, SpringConstant.MAPPING_ANNOTATIONS),
                 "consumes");
         PsiClass owner = method.getContainingClass();
@@ -463,13 +466,18 @@ public class SpringPsiUtils extends ParamPsiUtils {
      * @return 参数
      */
     public static List<Param> buildFormParam(PsiMethod psiMethod) {
+        return buildFormParam(psiMethod, method(psiMethod), contentType(psiMethod));
+    }
 
+    public static List<Param> buildFormParam(PsiMethod psiMethod, String requestMethod, ContentTypeEnum contentType) {
         if (!psiMethod.hasParameters()) {
             return null;
         }
 
         PsiParameter[] parameters = psiMethod.getParameterList().getParameters();
 
+        boolean mayHaveForm = contentType == ContentTypeEnum.FORM && !GET.equals(requestMethod) && !HEAD.equals(requestMethod);
+        boolean explicitForm = mayHaveForm && consumesForm(psiMethod);
         Set<String> paramNameSet = new HashSet<>();
         List<Param> list = new ArrayList<>();
         for (PsiParameter parameter : parameters) {
@@ -495,16 +503,22 @@ public class SpringPsiUtils extends ParamPsiUtils {
                 continue;
             }
 
+            Param.Location location = Param.Location.QUERY;
+            if (AnnotationUtil.isAnnotated(parameter, SpringConstant.PATH_VARIABLE, 0)) {
+                location = Param.Location.PATH;
+            } else if (AnnotationUtil.isAnnotated(parameter, OTHER_BINDINGS, 0)) {
+                location = Param.Location.OMITTED;
+            } else if (mayHaveForm && (explicitForm || !AnnotationUtil.isAnnotated(parameter, SpringConstant.REQUEST_PARAM, 0))) {
+                location = Param.Location.FORM;
+            }
             PsiType type = parameter.getType();
-
-            if (type instanceof PsiPrimitiveType || FieldTypeConstant.FIELD_TYPE.containsKey(type.getPresentableText())) {
-                list.add(buildPramFromParameter(psiMethod, parameter));
-            } else if (InheritanceUtil.isInheritor(type, "org.springframework.core.io.InputStreamSource")) {
-                list.add(buildPramFromParameter(psiMethod, parameter));
-            } else if (InheritanceUtil.isInheritor(type, CommonClassNames.JAVA_UTIL_COLLECTION)) {
-                list.add(buildPramFromParameter(psiMethod, parameter));
-            } else if (InheritanceUtil.isInheritor(type, CommonClassNames.JAVA_UTIL_MAP)) {
-                list.add(buildPramFromParameter(psiMethod, parameter));
+            if (type instanceof PsiPrimitiveType || FieldTypeConstant.FIELD_TYPE.containsKey(type.getPresentableText())
+                    || InheritanceUtil.isInheritor(type, "org.springframework.core.io.InputStreamSource")
+                    || InheritanceUtil.isInheritor(type, CommonClassNames.JAVA_UTIL_COLLECTION)
+                    || InheritanceUtil.isInheritor(type, CommonClassNames.JAVA_UTIL_MAP)) {
+                Param param = buildPramFromParameter(psiMethod, parameter);
+                param.setLocation(location);
+                list.add(param);
             } else {
                 PsiClass fieldClass = PsiUtil.resolveClassInClassTypeOnly(type);
                 if (fieldClass == null) {
@@ -519,7 +533,9 @@ public class SpringPsiUtils extends ParamPsiUtils {
                         continue;
                     }
                     if (field.getType() instanceof PsiPrimitiveType || FieldTypeConstant.FIELD_TYPE.containsKey(field.getType().getPresentableText())) {
-                        list.add(buildPramFromField(field));
+                        Param param = buildPramFromField(field);
+                        param.setLocation(location);
+                        list.add(param);
                     }
 
                 }
@@ -551,7 +567,9 @@ public class SpringPsiUtils extends ParamPsiUtils {
 
         Param param = new Param();
         param.setRequired(isParameterRequired(parameter));
-        param.setName(parameterName(parameter));
+        String alias = bindingAlias(parameter);
+        param.setName(parameterName(parameter, alias));
+        param.setBindingName(StringUtils.defaultIfBlank(alias, parameter.getName()));
         param.setType(parameter.getType().getPresentableText());
 
         String description = parameterMetadata(parameter, "description");
@@ -576,7 +594,13 @@ public class SpringPsiUtils extends ParamPsiUtils {
         return param;
     }
 
-    private static String parameterName(PsiParameter parameter) {
+    private static String parameterName(PsiParameter parameter, String alias) {
+        if (alias != null) return alias;
+        String openApiName = parameterMetadata(parameter, "name");
+        return openApiName == null ? parameter.getName() : openApiName;
+    }
+
+    private static String bindingAlias(PsiParameter parameter) {
         PsiAnnotation springAnnotation = springBindingAnnotation(parameter);
         if (springAnnotation != null) {
             String springName = AnnotationUtil.getStringAttributeValue(springAnnotation, "name");
@@ -594,9 +618,7 @@ public class SpringPsiUtils extends ParamPsiUtils {
                 return springValue;
             }
         }
-
-        String openApiName = parameterMetadata(parameter, "name");
-        return openApiName == null ? parameter.getName() : openApiName;
+        return null;
     }
 
     private static String parameterMetadata(PsiParameter parameter, String attributeName) {

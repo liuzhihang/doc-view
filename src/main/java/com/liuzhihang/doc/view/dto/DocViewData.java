@@ -107,7 +107,7 @@ public class DocViewData {
     public DocViewData(Project project, DocView docView) {
         Settings settings = Settings.getInstance(project);
 
-        this.name = docView.getDisplayName();
+        this.name = docView.getName();
         this.desc = docView.getDesc();
         this.classDesc = StringUtils.defaultString(docView.getClassDesc());
         this.since = StringUtils.defaultString(docView.getSince());

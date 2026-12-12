@@ -24,6 +24,9 @@ public class Header {
      */
     private String name;
 
+    /** Spring binding name, independent of the documentation label. */
+    private String bindingName;
+
     /**
      * 值
      */

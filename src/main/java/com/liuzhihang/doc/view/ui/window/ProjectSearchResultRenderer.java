@@ -25,7 +25,7 @@ import java.util.Set;
 
 import static com.intellij.ui.SimpleTextAttributes.*;
 
-/** Computes bounded display fragments off the EDT. Painting only applies the list's current theme. */
+/** Computes bounded display fragments off the EDT. Painting only fits those fragments and applies the current theme. */
 final class ProjectSearchResultRenderer implements ListCellRenderer<ProjectSearchResultRenderer.Row> {
     private static final int SNIPPET = 320;
     private static final int MAX_LINES = 5;
@@ -69,14 +69,79 @@ final class ProjectSearchResultRenderer implements ListCellRenderer<ProjectSearc
             if (!label.isVisible()) continue;
             label.setForeground(defaults.getForeground());
             label.setFont(list.getFont());
-            for (Fragment fragment : row.lines().get(i)) {
-                var style = fragment.style();
-                if (selected && style == MATCH) style = SELECTED_MATCH;
-                if (selected && style == GRAYED_SMALL_ATTRIBUTES) style = SMALL;
-                label.append(fragment.text(), style);
+            List<Fragment> line = row.lines().get(i);
+            for (Fragment part : line) append(label, part.text(), part.style(), selected);
+            int width = list.getWidth() - panel.getInsets().left - panel.getInsets().right;
+            if (width > 0 && label.getPreferredSize().width > width) {
+                String method = row.entry().httpMethod();
+                int prefix = i == 1 && method != null && !method.isBlank() && row.entry().httpPath() != null
+                        && !row.entry().httpPath().isBlank() ? method.length() + 1 : 0;
+                fitLine(label, line, selected, width, prefix);
             }
         }
         return panel;
+    }
+
+    private static void append(SimpleColoredComponent label, String text, SimpleTextAttributes style, boolean selected) {
+        if (selected && style == MATCH) style = SELECTED_MATCH;
+        if (selected && style == GRAYED_SMALL_ATTRIBUTES) style = SMALL;
+        label.append(text, style);
+    }
+
+    /** Keep the HTTP verb and a window around the first hit. Only the precomputed snippets are measured. */
+    private static void fitLine(SimpleColoredComponent label, List<Fragment> line, boolean selected, int width, int prefix) {
+        String text = label.getCharSequence(false).toString();
+        int anchor = prefix > 0 ? text.length() : 0;
+        int offset = 0;
+        for (Fragment part : line) {
+            if (offset >= prefix && part.style() == MATCH) {
+                anchor = offset;
+                break;
+            }
+            offset += part.text().length();
+        }
+
+        var metrics = label.getFontMetrics(label.getFont().deriveFont(java.awt.Font.BOLD));
+        int space = width - label.getIpad().left - label.getIpad().right
+                - metrics.stringWidth(text.substring(0, prefix) + "……");
+        int start = anchor;
+        int end = anchor;
+        // Grow towards the suffix first, then fill the remaining space with preceding context.
+        while (end < text.length()) {
+            int code = text.codePointAt(end);
+            int advance = metrics.charWidth(code);
+            if (advance > space) break;
+            end += Character.charCount(code);
+            space -= advance;
+        }
+        while (start > prefix) {
+            int code = text.codePointBefore(start);
+            int advance = metrics.charWidth(code);
+            if (advance > space) break;
+            start -= Character.charCount(code);
+            space -= advance;
+        }
+        if (prefix > 0 && start > prefix) {
+            int slash = text.indexOf('/', start);
+            if (slash >= 0 && slash <= anchor && slash < end - 1) start = slash;
+        }
+        label.clear();
+        offset = 0;
+        for (Fragment part : line) {
+            int next = offset + part.text().length();
+            if (next <= prefix) {
+                append(label, part.text(), part.style(), selected);
+            } else {
+                if (offset == prefix && start > prefix) {
+                    append(label, "…", part.style() == MATCH ? REGULAR_ATTRIBUTES : part.style(), selected);
+                }
+                if (offset < end && next > start) {
+                    append(label, text.substring(Math.max(start, offset), Math.min(end, next)), part.style(), selected);
+                }
+            }
+            offset = next;
+        }
+        if (end < text.length()) label.append("…", REGULAR_ATTRIBUTES);
     }
 
     static List<Row> rows(List<EntryData> entries, String executedQuery, ProgressIndicator indicator) {

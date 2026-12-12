@@ -23,6 +23,8 @@ import com.liuzhihang.doc.view.dto.DocView;
 import com.liuzhihang.doc.view.data.DocViewDataKeys;
 import com.liuzhihang.doc.view.enums.UploadPlatform;
 import com.liuzhihang.doc.view.service.DocViewUploadService;
+import com.liuzhihang.doc.view.service.UploadResult;
+import com.liuzhihang.doc.view.service.UploadTarget;
 import com.liuzhihang.doc.view.ui.window.DocViewNode;
 import org.jetbrains.annotations.NotNull;
 
@@ -219,7 +221,8 @@ public final class CatalogUploadActionTest extends LightJavaCodeInsightFixtureTe
         }
 
         @Override
-        public void doUpload(@NotNull Project project, @NotNull DocView docView) {
+        public UploadResult doUpload(@NotNull Project project, @NotNull DocView docView, @NotNull UploadTarget target) {
+            throw new AssertionError("Unexpected request outside prepared batch");
         }
     }
 

@@ -4,6 +4,9 @@ import com.intellij.notification.*;
 import com.intellij.openapi.actionSystem.AnActionEvent;
 import com.intellij.openapi.project.Project;
 import com.liuzhihang.doc.view.DocViewBundle;
+import com.liuzhihang.doc.view.enums.UploadPlatform;
+import com.liuzhihang.doc.view.service.UploadReport;
+import com.liuzhihang.doc.view.ui.UploadResultsDialog;
 import icons.DocViewIcons;
 import org.jetbrains.annotations.NotNull;
 
@@ -69,4 +72,12 @@ public class DocViewNotification {
                 .notify(project);
     }
 
+    public static void batchSuccess(Project project, UploadPlatform platform, UploadReport report) {
+        notificationGroup().createNotification(DocViewBundle.message("upload.batch.title", platform.getDisplayName()),
+                        report.summary(), NotificationType.INFORMATION)
+                .addAction(NotificationAction.createSimple(DocViewBundle.message("upload.batch.details"), () -> {
+                    if (!project.isDisposed()) new UploadResultsDialog(project, platform, report).show();
+                }))
+                .notify(project);
+    }
 }

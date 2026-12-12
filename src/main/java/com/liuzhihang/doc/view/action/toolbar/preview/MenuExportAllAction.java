@@ -34,8 +34,7 @@ public class MenuExportAllAction extends AnAction {
 
         String className = currentDocView.getPsiClass().getName();
         List<DocView> docViewSnapshot = List.copyOf(docViewList);
-        popup.cancel();
-        ExportUtils.batchExportMarkdown(project, className, () -> docViewSnapshot);
+        ExportUtils.batchExportMarkdown(project, popup.getContent(), className, () -> docViewSnapshot);
 
     }
 }

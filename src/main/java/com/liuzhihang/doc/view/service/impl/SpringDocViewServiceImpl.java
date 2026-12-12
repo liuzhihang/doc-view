@@ -80,7 +80,7 @@ public class SpringDocViewServiceImpl implements DocViewService {
             docView.setContentType(contentType);
 
             // 请求中的 form 参数, url 后面拼接的 kv
-            docView.setReqParamList(SpringPsiUtils.buildFormParam(psiMethod));
+            docView.setReqParamList(SpringPsiUtils.buildFormParam(psiMethod, docView.getMethod(), contentType));
             docView.setReqFormExample(SpringPsiUtils.reqParamKV(docView.getReqParamList()));
 
             if (contentType == ContentTypeEnum.JSON) {

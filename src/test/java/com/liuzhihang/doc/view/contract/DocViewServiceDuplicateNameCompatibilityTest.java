@@ -7,30 +7,14 @@ import com.liuzhihang.doc.view.dto.DocView;
 import com.liuzhihang.doc.view.service.DocViewService;
 import org.jetbrains.annotations.NotNull;
 
-import java.util.HashSet;
 import java.util.List;
 
 public final class DocViewServiceDuplicateNameCompatibilityTest extends LightJavaCodeInsightFixtureTestCase {
 
-    public void testWholeClassBuildKeepsFirstDuplicateAndSuffixesLaterDuplicatesWithGlobalIndexes() {
+    public void testWholeClassBuildPreservesAllBusinessNames() {
         List<DocView> result = buildWholeClassDocs(fixtureClass());
-
-        assertEquals(5, result.size());
-        assertEquals("查询用户", result.get(0).getName());
-        assertTrue(result.get(2).getName().matches("查询用户_[A-Za-z]{5}2"));
-        assertTrue(result.get(4).getName().matches("查询用户_[A-Za-z]{5}4"));
-        assertNull(result.getFirst().getOriginalName());
-        assertEquals("查询用户", result.get(2).getOriginalName());
-        assertEquals("查询用户", result.get(4).getOriginalName());
-    }
-
-    public void testWholeClassBuildKeepsUniqueNamesAndProducesDistinctNames() {
-        List<DocView> result = buildWholeClassDocs(fixtureClass());
-
-        assertEquals("健康检查", result.get(1).getName());
-        assertEquals("更新用户", result.get(3).getName());
-        List<String> names = result.stream().map(DocView::getName).toList();
-        assertEquals(names.size(), new HashSet<>(names).size());
+        assertEquals(List.of("查询用户", "健康检查", "查询用户", "更新用户", "查询用户"),
+                result.stream().map(DocView::getName).toList());
     }
 
     public void testSingleMethodBuildLeavesNameUnchanged() {

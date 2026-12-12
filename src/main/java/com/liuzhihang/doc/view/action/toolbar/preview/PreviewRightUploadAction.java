@@ -13,7 +13,6 @@ import com.liuzhihang.doc.view.data.DocViewDataKeys;
 import com.liuzhihang.doc.view.dto.DocView;
 import com.liuzhihang.doc.view.enums.UploadPlatform;
 import com.liuzhihang.doc.view.service.DocViewUploadService;
-import com.liuzhihang.doc.view.ui.PreviewForm;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -44,8 +43,6 @@ public class PreviewRightUploadAction extends AbstractToolbarUploadAction {
         Point location = previewToolbarPanel.getLocationOnScreen();
         location.x = MouseInfo.getPointerInfo().getLocation().x;
         location.y += previewToolbarPanel.getHeight();
-
-        PreviewForm.myIsPinned.set(true);
 
         JBPopupFactory.getInstance()
                 .createListPopup(new BaseListPopupStep<>(null, DocViewUploadService.UPLOAD_OPTIONS) {

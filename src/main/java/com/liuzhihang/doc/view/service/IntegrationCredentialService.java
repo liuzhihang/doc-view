@@ -11,11 +11,13 @@ import com.intellij.openapi.progress.ProgressManager;
 import com.intellij.openapi.progress.Task;
 import com.intellij.openapi.project.Project;
 import com.liuzhihang.doc.view.DocViewBundle;
+import com.liuzhihang.doc.view.enums.UploadPlatform;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.awt.EventQueue;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLongArray;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
@@ -29,6 +31,7 @@ public final class IntegrationCredentialService {
 
     private final Project project;
     private final SecretStore secretStore;
+    private final AtomicLongArray revisions = new AtomicLongArray(Provider.values().length);
 
     public IntegrationCredentialService(@NotNull Project project) {
         this(project, new PasswordSafeSecretStore());
@@ -41,6 +44,25 @@ public final class IntegrationCredentialService {
 
     public static @NotNull IntegrationCredentialService getInstance(@NotNull Project project) {
         return project.getService(IntegrationCredentialService.class);
+    }
+
+    long credentialRevision(UploadPlatform platform) {
+        Provider provider = switch (platform) {
+            case YAPI -> Provider.YAPI;
+            case SHOW_DOC -> Provider.SHOWDOC;
+            case YUQUE -> Provider.YUQUE;
+        };
+        return revisions.get(provider.ordinal());
+    }
+
+    // Serialize writes only. The EDT can invalidate a batch without waiting for PasswordSafe.
+    private synchronized void writeCredential(Provider provider, @Nullable String value) {
+        revisions.incrementAndGet(provider.ordinal());
+        try {
+            secretStore.set(attributesFor(provider), value);
+        } finally {
+            revisions.incrementAndGet(provider.ordinal());
+        }
     }
 
     public @NotNull CredentialStatus readStatus(@NotNull Provider provider) {
@@ -72,8 +94,8 @@ public final class IntegrationCredentialService {
             case KEEP -> {
                 return;
             }
-            case REPLACE -> secretStore.set(attributesFor(provider), mutation.value());
-            case CLEAR -> secretStore.set(attributesFor(provider), null);
+            case REPLACE -> writeCredential(provider, mutation.value());
+            case CLEAR -> writeCredential(provider, null);
         }
     }
 
@@ -95,11 +117,8 @@ public final class IntegrationCredentialService {
 
         String apiKey = applyMutation(current.apiKey(), apiKeyMutation);
         String apiToken = applyMutation(current.apiToken(), apiTokenMutation);
-        if (apiKey == null && apiToken == null) {
-            secretStore.set(attributesFor(Provider.SHOWDOC), null);
-        } else {
-            secretStore.set(attributesFor(Provider.SHOWDOC), GSON.toJson(new ShowDocCredentials(apiKey, apiToken)));
-        }
+        writeCredential(Provider.SHOWDOC, apiKey == null && apiToken == null ? null
+                : GSON.toJson(new ShowDocCredentials(apiKey, apiToken)));
     }
 
     /**

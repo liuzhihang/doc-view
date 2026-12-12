@@ -1,6 +1,7 @@
 package com.liuzhihang.doc.view.ui;
 
 import com.intellij.openapi.progress.ProgressManager;
+import com.intellij.openapi.util.text.StringUtil;
 import com.intellij.psi.PsiMethod;
 import com.intellij.util.ui.JBUI;
 import com.intellij.util.ui.UIUtil;
@@ -17,35 +18,38 @@ import java.util.Objects;
 import java.util.stream.Collectors;
 
 /** A plain-text snapshot. Rendering a row never touches the originating PSI. */
-record PreviewCatalogItem(String title, String detail) {
+record PreviewCatalogItem(String title, String detail, String searchText) {
 
     static List<PreviewCatalogItem> capture(List<DocView> documents) {
+        record Mapping(String title, String route) {}
         var titles = new HashMap<String, Integer>();
-        var routes = new HashMap<PreviewCatalogItem, Integer>();
-        var rows = new ArrayList<PreviewCatalogItem>(documents.size());
+        var routes = new HashMap<Mapping, Integer>();
+        var mappings = new ArrayList<Mapping>(documents.size());
         for (DocView document : documents) {
             ProgressManager.checkCanceled();
-            String title = Objects.toString(document.getDisplayName(), "");
+            String title = Objects.toString(document.getName(), "");
             String route = document.getType() == FrameworkEnum.DUBBO ? ""
                     : (Objects.toString(document.getMethod(), "") + " " + Objects.toString(document.getPath(), "")).trim();
-            var row = new PreviewCatalogItem(title, route);
-            rows.add(row);
+            var mapping = new Mapping(title, route);
+            mappings.add(mapping);
             titles.merge(title, 1, Integer::sum);
-            routes.merge(row, 1, Integer::sum);
+            routes.merge(mapping, 1, Integer::sum);
         }
-        for (int i = 0; i < rows.size(); i++) {
+        var rows = new ArrayList<PreviewCatalogItem>(documents.size());
+        for (int i = 0; i < mappings.size(); i++) {
             ProgressManager.checkCanceled();
-            PreviewCatalogItem row = rows.get(i);
-            if (titles.get(row.title) == 1) {
-                rows.set(i, new PreviewCatalogItem(row.title, ""));
-            } else if (row.detail.isEmpty() || routes.get(row) > 1) {
-                PsiMethod method = documents.get(i).getPsiMethod();
-                String signature = method == null ? "#" + (i + 1) : method.getName() + "("
-                        + Arrays.stream(method.getParameterList().getParameters())
-                                .map(parameter -> parameter.getType().getCanonicalText())
-                                .collect(Collectors.joining(", ")) + ")";
-                rows.set(i, new PreviewCatalogItem(row.title, signature));
+            Mapping row = mappings.get(i);
+            PsiMethod method = documents.get(i).getPsiMethod();
+            String signature = method == null ? "#" + (i + 1) : method.getName() + "("
+                    + Arrays.stream(method.getParameterList().getParameters())
+                            .map(parameter -> parameter.getType().getCanonicalText())
+                            .collect(Collectors.joining(", ")) + ")";
+            String detail = "";
+            if (titles.get(row.title()) > 1) {
+                detail = row.route().isEmpty() || routes.get(row) > 1 ? signature : row.route();
             }
+            String searchText = row.title() + "  " + signature + (row.route().isEmpty() ? "" : "  " + row.route());
+            rows.add(new PreviewCatalogItem(row.title(), detail, searchText));
         }
         return List.copyOf(rows);
     }
@@ -76,11 +80,56 @@ record PreviewCatalogItem(String title, String detail) {
             name.setFont(list.getFont());
             name.setText(row.title);
             context.setForeground(selected ? list.getSelectionForeground() : UIUtil.getContextHelpForeground());
-            context.setText(row.detail);
+            context.setText(fitDetail(row.detail, list.getWidth() - getInsets().left - getInsets().right));
             context.setVisible(!row.detail.isEmpty());
-            setToolTipText(row.detail.isEmpty() ? null : row.detail);
-            getAccessibleContext().setAccessibleName(row.toString());
+            setToolTipText("<html>" + StringUtil.escapeXmlEntities(row.searchText) + "</html>");
+            getAccessibleContext().setAccessibleName(row.searchText);
             return this;
+        }
+
+        private String fitDetail(String detail, int width) {
+            FontMetrics metrics = context.getFontMetrics(context.getFont());
+            if (width <= 0 || metrics.stringWidth(detail) <= width) return detail;
+            int path = detail.indexOf(" /") + 1;
+            if (path > 0) {
+                int suffix = detail.length();
+                int available = width - metrics.stringWidth(detail.substring(0, path) + "…");
+                int slash = detail.lastIndexOf('/', suffix - 2);
+                while (slash > path) {
+                    int segment = metrics.stringWidth(detail.substring(slash, suffix));
+                    if (segment > available) break;
+                    available -= segment;
+                    suffix = slash;
+                    slash = detail.lastIndexOf('/', suffix - 1);
+                }
+                if (suffix < detail.length()) {
+                    int first = detail.indexOf('/', path + 1);
+                    if (first < suffix && metrics.stringWidth(detail.substring(path, first + 1)) <= available) {
+                        path = first + 1;
+                    }
+                    return detail.substring(0, path) + "…" + detail.substring(suffix);
+                }
+            }
+
+            // Signatures and oversized single segments still need both ends.
+            int left = 0;
+            int right = detail.length();
+            int budget = width - metrics.charWidth('…');
+            while (left < right) {
+                int code = detail.codePointAt(left);
+                int advance = metrics.charWidth(code);
+                if (advance > budget - width / 2) break;
+                left += Character.charCount(code);
+                budget -= advance;
+            }
+            while (left < right) {
+                int code = detail.codePointBefore(right);
+                int advance = metrics.charWidth(code);
+                if (advance > budget) break;
+                right -= Character.charCount(code);
+                budget -= advance;
+            }
+            return detail.substring(0, left) + "…" + detail.substring(right);
         }
     }
 }

@@ -32,7 +32,7 @@ public class CatalogExportAction extends AnAction {
 
         if (selectedNode instanceof DocViewNode) {
             DocViewNode docViewNode = (DocViewNode) selectedNode;
-            ExportUtils.batchExportMarkdown(project, docViewNode.getName(), docViewNode::docViewList);
+            ExportUtils.batchExportMarkdown(project, null, docViewNode.getName(), docViewNode::docViewList);
         }
 
     }

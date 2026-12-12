@@ -85,10 +85,11 @@ public final class DocViewUploadServiceTest extends LightJavaCodeInsightFixtureT
         DocViewUploadService service = new DocViewUploadService() {
             @Override public UploadPlatform platform() { return UploadPlatform.YAPI; }
             @Override public boolean checkSettings(Project project) { return true; }
-            @Override public void doUpload(Project project, DocView document) {
+            @Override public UploadResult doUpload(Project project, DocView document, UploadTarget target) {
                 uploads.incrementAndGet();
                 ProgressManager.getInstance().getProgressIndicator().cancel();
                 first.countDown();
+                return UploadResult.success("https://example.test/demo");
             }
         };
         var previous = TestDialogManager.setTestDialog(message -> Messages.OK);
@@ -120,7 +121,8 @@ public final class DocViewUploadServiceTest extends LightJavaCodeInsightFixtureT
         ServiceContainerUtil.replaceService(getProject(), IntegrationCredentialService.class, credentials, getTestRootDisposable());
         for (DocViewUploadService service : List.of(new YApiServiceImpl(), new ShowDocServiceImpl(), new YuQueServiceImpl())) {
             assertTrue(ApplicationManager.getApplication().executeOnPooledThread(() -> {
-                try { service.doUpload(getProject(), new DocView("synthetic")); return false; }
+                try { service.doUpload(getProject(), new DocView("synthetic"),
+                        UploadTarget.capture(getProject(), service.platform())); return false; }
                 catch (ProcessCanceledException expected) { return true; }
             }).get(10, TimeUnit.SECONDS));
         }
@@ -153,8 +155,12 @@ public final class DocViewUploadServiceTest extends LightJavaCodeInsightFixtureT
                     }
                 }, getTestRootDisposable());
         DocView document = new DocView("synthetic"); document.setPath("/test");
-        ApplicationManager.getApplication().executeOnPooledThread(() ->
-                new YuQueServiceImpl().doUpload(getProject(), document)).get(10, TimeUnit.SECONDS);
+        var settings = new YuQueSettings();
+        settings.setLogin("team");
+        settings.setRepos("repo");
+        ServiceContainerUtil.replaceService(getProject(), YuQueSettings.class, settings, getTestRootDisposable());
+        new YuQueServiceImpl().upload(getProject(), document);
+        PlatformTestUtil.waitForAllBackgroundActivityToCalmDown();
         EdtTestUtil.runInEdtAndWait(PlatformTestUtil::dispatchAllInvocationEventsInIdeEventQueue);
         assertEquals(1, queries.get());
         assertEquals(0, writes.get());
@@ -247,9 +253,10 @@ public final class DocViewUploadServiceTest extends LightJavaCodeInsightFixtureT
         DocViewUploadService service = new DocViewUploadService() {
             @Override public UploadPlatform platform() { return UploadPlatform.YAPI; }
             @Override public boolean checkSettings(Project project) { return true; }
-            @Override public void doUpload(Project project, DocView document) {
+            @Override public UploadResult doUpload(Project project, DocView document, UploadTarget target) {
                 assertFalse(EventQueue.isDispatchThread());
                 names.add(document.getName());
+                return UploadResult.success("https://example.test/demo");
             }
         };
         var docs = new ArrayList<>(List.of(new DocView("one"), new DocView("two")));
@@ -281,7 +288,10 @@ public final class DocViewUploadServiceTest extends LightJavaCodeInsightFixtureT
 
     private void uploadInBackground(DocView... documents) throws Exception {
         ApplicationManager.getApplication().executeOnPooledThread(() -> {
-            for (DocView document : documents) new YuQueServiceImpl().doUpload(getProject(), document);
+            var target = UploadTarget.capture(getProject(), UploadPlatform.YUQUE);
+            for (DocView document : documents) {
+                assertEquals(UploadResult.Status.SUCCESS, new YuQueServiceImpl().doUpload(getProject(), document, target).status());
+            }
         }).get(10, TimeUnit.SECONDS);
     }
 
@@ -361,9 +371,10 @@ public final class DocViewUploadServiceTest extends LightJavaCodeInsightFixtureT
         }
 
         @Override
-        public void doUpload(Project project, DocView docView) {
+        public UploadResult doUpload(Project project, DocView docView, UploadTarget target) {
             uploadRanInBackground.set(!EventQueue.isDispatchThread());
             uploaded.countDown();
+            return UploadResult.success("https://example.test/demo");
         }
     }
 }

@@ -19,6 +19,8 @@ import com.intellij.openapi.options.ShowSettingsUtil;
 import com.intellij.openapi.progress.ProgressIndicator;
 import com.intellij.openapi.progress.ProcessCanceledException;
 import com.intellij.openapi.progress.Task;
+import com.intellij.openapi.project.DumbAwareAction;
+import com.intellij.openapi.project.DumbService;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.Computable;
 import com.intellij.openapi.vfs.VirtualFile;
@@ -32,26 +34,33 @@ import com.intellij.psi.PsiClass;
 import com.intellij.psi.PsiMethod;
 import com.intellij.psi.util.PsiModificationTracker;
 import com.intellij.ui.*;
+import com.intellij.ui.components.ActionLink;
 import com.intellij.ui.components.JBList;
 import com.intellij.ui.components.JBPanel;
 import com.intellij.ui.jcef.JBCefApp;
 import com.intellij.util.concurrency.AppExecutorUtil;
 import com.intellij.util.ui.JBUI;
 import com.intellij.util.ui.UIUtil;
+import com.intellij.util.ui.WrapLayout;
 import com.liuzhihang.doc.view.DocViewBundle;
 import com.liuzhihang.doc.view.config.Settings;
 import com.liuzhihang.doc.view.config.SettingsConfigurable;
+import com.liuzhihang.doc.view.config.TemplateConfigurable;
 import com.liuzhihang.doc.view.config.TemplateSettings;
 import com.liuzhihang.doc.view.dto.DocView;
 import com.liuzhihang.doc.view.dto.DocViewData;
+import com.liuzhihang.doc.view.enums.FrameworkEnum;
 import com.liuzhihang.doc.view.enums.UploadPlatform;
 import com.liuzhihang.doc.view.notification.DocViewNotification;
 import com.liuzhihang.doc.view.service.DocViewService;
 import com.liuzhihang.doc.view.service.DocViewUploadService;
+import com.liuzhihang.doc.view.service.http.HttpRequestService;
+import com.liuzhihang.doc.view.utils.DialogUtil;
 import com.liuzhihang.doc.view.utils.EditorUtils;
 import com.liuzhihang.doc.view.utils.MarkdownPreviewHtml;
 import com.liuzhihang.doc.view.utils.ExportUtils;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.velocity.exception.ParseErrorException;
 import org.intellij.plugins.markdown.settings.MarkdownSettings;
 import org.intellij.plugins.markdown.ui.preview.MarkdownHtmlPanel;
 import org.intellij.plugins.markdown.ui.preview.MarkdownHtmlPanelProvider;
@@ -76,6 +85,8 @@ import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 
 /**
  * 文档预览界面 UI
@@ -88,10 +99,17 @@ public class PreviewForm implements Disposable {
 
     @NonNls
     public static final String DOC_VIEW_POPUP = "com.intellij.docview.popup";
-    public static final AtomicBoolean myIsPinned = new AtomicBoolean(false);
     private static final AtomicBoolean preferredHtmlPreview = new AtomicBoolean();
 
     private final AtomicBoolean previewIsHtml = new AtomicBoolean();
+    private volatile boolean pinned;
+    private JBPopup uploadMenu;
+    private ListSpeedSearch<PreviewCatalogItem> catalogSearch;
+    private final JButton retryButton = new JButton(DocViewBundle.message("ui.preview.retry"), AllIcons.Actions.Refresh);
+    private Runnable retryAction;
+    private final ActionLink editTemplateLink = new ActionLink();
+    private final JPanel recoveryPanel = new JPanel(new WrapLayout(FlowLayout.LEADING, JBUI.scale(6), JBUI.scale(3)));
+    private boolean editingTemplate;
 
     private Document markdownDocument;
 
@@ -108,7 +126,12 @@ public class PreviewForm implements Disposable {
     /**
      * 目录面板
      */
-    private final JBList<PreviewCatalogItem> catalogList = new JBList<>();
+    private final JBList<PreviewCatalogItem> catalogList = new JBList<>() {
+        @Override
+        public boolean getScrollableTracksViewportWidth() {
+            return true;
+        }
+    };
 
     /**
      * 目录面板操作栏
@@ -249,9 +272,10 @@ public class PreviewForm implements Disposable {
 
         try {
             initializeUi();
-            // dialog 改成 popup, 第一个为根面板，第二个为焦点面板
+            JComponent focus = psiMethod == null ? catalogList
+                    : previewIsHtml.get() ? markdownHtmlPanel.getComponent() : markdownEditor.getContentComponent();
             popup = JBPopupFactory.getInstance()
-                    .createComponentPopupBuilder(rootPanel, previewToolbarPanel)
+                    .createComponentPopupBuilder(rootPanel, focus)
                     .setProject(psiClass.getProject())
                     .setResizable(true)
                     .setMovable(true)
@@ -262,7 +286,8 @@ public class PreviewForm implements Disposable {
                     .setDimensionServiceKey(null, DOC_VIEW_POPUP, true)
                     .setLocateWithinScreenBounds(false)
                     // 鼠标点击外部时是否取消弹窗 外部单击, 未处于 pin 状态则可关闭
-                    .setCancelOnMouseOutCallback(event -> PopupMouseOutPolicy.shouldCancel(event, rootPanel, myIsPinned.get()))
+                    .setCancelOnMouseOutCallback(event -> PopupMouseOutPolicy.shouldCancel(event, rootPanel,
+                            pinned || uploadMenu != null || editingTemplate))
                     // 单击外部时取消弹窗
                     .setCancelOnClickOutside(false)
                     .setCancelOnOtherWindowOpen(false)
@@ -308,6 +333,9 @@ public class PreviewForm implements Disposable {
             return;
         }
         disposed = true;
+        setRetryAction(null);
+        if (catalogSearch != null) catalogSearch.hidePopup();
+        if (uploadMenu != null) uploadMenu.cancel();
         loadRequest.incrementAndGet();
         renderRequest.incrementAndGet();
         invalidatePreviewHtml();
@@ -392,6 +420,11 @@ public class PreviewForm implements Disposable {
         previewLeftToolbar();
         // 预览面板右侧操作栏
         previewRightToolbar();
+        setRetryAction(null);
+        retryButton.addActionListener(event -> {
+            if (retryAction != null && !disposed && !psiClass.getProject().isDisposed()) retryAction.run();
+        });
+        previewPanel.add(recoveryPanel, BorderLayout.NORTH);
     }
 
     /**
@@ -410,10 +443,26 @@ public class PreviewForm implements Disposable {
         catalogPane.setBorder(JBUI.Borders.emptyLeft(5));
         catalogList.setBorder(JBUI.Borders.empty());
         catalogList.setCellRenderer(new PreviewCatalogItem.Renderer());
+        if (psiMethod == null) {
+            String hint = DocViewBundle.message("ui.preview.catalog");
+            catalogList.setToolTipText(hint);
+            catalogList.getAccessibleContext().setAccessibleName(hint);
+            catalogSearch = ListSpeedSearch.installOn(catalogList, PreviewCatalogItem::searchText);
+        }
         catalogList.setSelectionMode(javax.swing.ListSelectionModel.SINGLE_SELECTION);
         catalogList.addListSelectionListener(event -> {
             if (event.getValueIsAdjusting() || docViewList == null) return;
             int selectedIndex = catalogList.getSelectedIndex();
+            if (selectedIndex < 0 && currentDocView != null) {
+                // A modifier-click can deselect the only active row. Keep the action target visible.
+                for (int i = 0; i < docViewList.size(); i++) {
+                    if (docViewList.get(i) == currentDocView) {
+                        catalogList.setSelectedIndex(i);
+                        break;
+                    }
+                }
+                return;
+            }
             if (selectedIndex < 0 || selectedIndex >= docViewList.size()) return;
             DocView selected = docViewList.get(selectedIndex);
             if (selected == currentDocView) return;
@@ -451,12 +500,12 @@ public class PreviewForm implements Disposable {
 
             @Override
             public boolean isSelected(@NotNull AnActionEvent e) {
-                return myIsPinned.get();
+                return pinned;
             }
 
             @Override
             public void setSelected(@NotNull AnActionEvent e, boolean state) {
-                myIsPinned.set(state);
+                pinned = state;
             }
 
             @Override
@@ -465,6 +514,10 @@ public class PreviewForm implements Disposable {
             }
 
         });
+
+        group.add(DumbAwareAction.create(DocViewBundle.message("action.preview.close"), AllIcons.Actions.Close, event -> {
+            if (popup != null && !popup.isDisposed()) popup.cancel();
+        }));
 
         ActionToolbar toolbar = ActionManager.getInstance().createActionToolbar("DocViewRootToolbar", group, true);
         toolbar.setTargetComponent(headToolbarPanel);
@@ -590,15 +643,61 @@ public class PreviewForm implements Disposable {
 
         });
 
+        leftGroup.addSeparator();
+        leftGroup.add(sourceAction(false));
+        leftGroup.add(sourceAction(true));
         ActionToolbar toolbar = ActionManager.getInstance().createActionToolbar("DocViewEditorLeftToolbar", leftGroup, true);
         toolbar.setTargetComponent(previewToolbarPanel);
         toolbar.getComponent().setBackground(UIUtil.getPanelBackground());
 
-        keepToolbarPreferredMinimumSize(toolbar);
         Utils.setSmallerFontForChildren(toolbar.getComponent());
 
         previewToolbarPanel.setBackground(UIUtil.getPanelBackground());
-        previewToolbarPanel.add(toolbar.getComponent(), BorderLayout.WEST);
+        // Use the native overflow menu when the splitter leaves little space beside the export actions.
+        previewToolbarPanel.add(toolbar.getComponent(), BorderLayout.CENTER);
+    }
+
+    private AnAction sourceAction(boolean http) {
+        String title = DocViewBundle.message(http ? "search.http" : "search.source");
+        return new DumbAwareAction(title, title, http ? AllIcons.FileTypes.Http : AllIcons.Actions.EditSource) {
+            @Override
+            public @NotNull ActionUpdateThread getActionUpdateThread() {
+                return ActionUpdateThread.EDT;
+            }
+
+            @Override
+            public void update(@NotNull AnActionEvent event) {
+                var presentation = event.getPresentation();
+                presentation.setVisible(!http || currentDocView != null && currentDocView.getType() == FrameworkEnum.SPRING);
+                PsiMethod method = selectedMethod(http);
+                boolean indexing = method != null && DumbService.isDumb(method.getProject());
+                boolean missingClient = http && !HttpRequestService.isHttpClientAvailable();
+                presentation.setEnabled(method != null && !indexing && !missingClient);
+                presentation.setDescription(indexing ? DocViewBundle.message("search.source.indexing")
+                        : missingClient ? DocViewBundle.message("http.request.unavailable.client") : title);
+            }
+
+            @Override
+            public void actionPerformed(@NotNull AnActionEvent event) {
+                PsiMethod method = selectedMethod(http);
+                if (method == null || DumbService.isDumb(method.getProject())) return;
+                if (http) {
+                    HttpRequestService.getInstance(method.getProject()).generate(method);
+                } else if (method.canNavigate()) {
+                    if (!pinned && popup != null) popup.cancel();
+                    method.navigate(true);
+                }
+            }
+        };
+    }
+
+    private @Nullable PsiMethod selectedMethod(boolean http) {
+        if (disposed || currentDocView == null || !psiClass.isValid()
+                || http && currentDocView.getType() != FrameworkEnum.SPRING) return null;
+        PsiMethod method = currentDocView.getPsiMethod();
+        if (method == null || !method.isValid() || method.getProject() != psiClass.getProject()
+                || method.getProject().isDisposed()) return null;
+        return method;
     }
 
     /**
@@ -607,77 +706,27 @@ public class PreviewForm implements Disposable {
     private void previewRightToolbar() {
         DefaultActionGroup rightGroup = new DefaultActionGroup();
 
-        rightGroup.add(new AnAction(DocViewBundle.message("action.upload"),
-                DocViewBundle.message("action.upload.documents.description"), AllIcons.Actions.Upload) {
-            @Override
-            public void actionPerformed(@NotNull AnActionEvent e) {
-                myIsPinned.set(true);
-
-                DocView selectedDocView = currentDocView;
-                if (selectedDocView == null) {
-                    DocViewNotification.notifyInfo(psiClass.getProject(), DocViewBundle.message("ui.docview.loading.retry"));
-                    return;
-                }
-
-                Point location = previewToolbarPanel.getLocationOnScreen();
-                location.x = MouseInfo.getPointerInfo().getLocation().x;
-                location.y += previewToolbarPanel.getHeight();
-                JBPopupFactory.getInstance().createListPopup(new BaseListPopupStep<>(null, DocViewUploadService.UPLOAD_OPTIONS) {
-
-                    @Override
-                    public @NotNull String getTextFor(UploadPlatform value) {
-                        return DocViewBundle.message("action.upload.platform", value.getDisplayName());
-                    }
-
-                    @Override
-                    public @Nullable PopupStep<?> onChosen(UploadPlatform selectedValue, boolean finalChoice) {
-                        if (!disposed && !psiClass.getProject().isDisposed()) {
-                            DocViewUploadService.getInstance(selectedValue).upload(psiClass.getProject(), selectedDocView);
-                        }
-
-                        return FINAL_CHOICE;
-                    }
-                }).showInScreenCoordinates(previewToolbarPanel, location);
-            }
-        });
-
-
+        rightGroup.add(previewAction("action.upload", "action.upload.documents.description", AllIcons.Actions.Upload,
+                () -> currentDocView != null, event -> {
+                    DocView selected = currentDocView;
+                    showUploadMenu(event, previewToolbarPanel, platform ->
+                            DocViewUploadService.getInstance(platform).upload(psiClass.getProject(), selected));
+                }));
         rightGroup.addSeparator();
-
-        rightGroup.add(new AnAction(DocViewBundle.message("action.export"),
-                DocViewBundle.message("action.export.markdown.description"), AllIcons.ToolbarDecorator.Export) {
-            @Override
-            public void actionPerformed(@NotNull AnActionEvent e) {
-
-                SingleExportSnapshot snapshot = captureSingleExport();
-                if (snapshot == null) {
-                    DocViewNotification.notifyInfo(psiClass.getProject(), DocViewBundle.message("ui.docview.loading.retry"));
-                    return;
-                }
-
-                popup.cancel();
-
-                ExportUtils.exportMarkdown(psiClass.getProject(), snapshot.fileName(), snapshot.markdownText());
-            }
-        });
-
-        rightGroup.add(new AnAction(DocViewBundle.message("action.copy"),
-                DocViewBundle.message("action.copy.clipboard.description"), AllIcons.Actions.Copy) {
-            @Override
-            public void actionPerformed(@NotNull AnActionEvent e) {
-
-                if (currentDocView == null || currentMarkdownText == null) {
-                    DocViewNotification.notifyInfo(psiClass.getProject(), DocViewBundle.message("ui.docview.loading.retry"));
-                    return;
-                }
-
-                StringSelection selection = new StringSelection(currentMarkdownText);
-                Clipboard clipboard = Toolkit.getDefaultToolkit().getSystemClipboard();
-                clipboard.setContents(selection, selection);
-
-                DocViewNotification.notifyInfo(psiClass.getProject(), DocViewBundle.message("notify.copy.success", currentDocView.getDisplayName()));
-            }
-        });
+        rightGroup.add(previewAction("action.export", "action.export.markdown.description", AllIcons.ToolbarDecorator.Export,
+                this::hasBody, event -> {
+                    SingleExportSnapshot snapshot = captureSingleExport();
+                    if (snapshot == null) return;
+                    ExportUtils.exportMarkdown(psiClass.getProject(), rootPanel, snapshot.fileName(), snapshot.markdownText());
+                }));
+        rightGroup.add(previewAction("action.copy", "action.copy.clipboard.description", AllIcons.Actions.Copy,
+                this::hasBody, event -> {
+                    StringSelection selection = new StringSelection(currentMarkdownText);
+                    Clipboard clipboard = Toolkit.getDefaultToolkit().getSystemClipboard();
+                    clipboard.setContents(selection, selection);
+                    DocViewNotification.notifyInfo(psiClass.getProject(),
+                            DocViewBundle.message("notify.copy.success", currentDocView.getName()));
+                }));
 
         // init toolbar
         ActionToolbar toolbar = ActionManager.getInstance().createActionToolbar("DocViewEditorRightToolbar", rightGroup, true);
@@ -699,58 +748,22 @@ public class PreviewForm implements Disposable {
 
         DefaultActionGroup menuGroup = new DefaultActionGroup();
 
-        menuGroup.add(new AnAction(DocViewBundle.message("action.export.all"),
-                DocViewBundle.message("action.export.markdown.description"), AllIcons.ToolbarDecorator.Export) {
-            @Override
-            public void actionPerformed(@NotNull AnActionEvent e) {
-
-                AllExportSnapshot snapshot = captureAllExport();
-                if (snapshot == null) {
-                    DocViewNotification.notifyInfo(psiClass.getProject(), DocViewBundle.message("ui.docview.loading.retry"));
-                    return;
-                }
-
-                popup.cancel();
-                ExportUtils.batchExportMarkdown(psiClass.getProject(), snapshot.className(), snapshot::docViews);
-            }
-        });
+        menuGroup.add(previewAction("action.export.all", "action.export.markdown.description", AllIcons.ToolbarDecorator.Export,
+                this::hasCatalog, event -> {
+                    AllExportSnapshot snapshot = captureAllExport();
+                    if (snapshot == null) return;
+                    ExportUtils.batchExportMarkdown(psiClass.getProject(), rootPanel, snapshot.className(), snapshot::docViews);
+                }));
         menuGroup.addSeparator();
-
-        menuGroup.add(new AnAction(DocViewBundle.message("action.upload.all"),
-                DocViewBundle.message("action.upload.all.description"), AllIcons.Actions.Upload) {
-            @Override
-            public void actionPerformed(@NotNull AnActionEvent e) {
-
-                List<DocView> selectedDocViews = docViewList == null ? null : List.copyOf(docViewList);
-                if (selectedDocViews == null) {
-                    DocViewNotification.notifyInfo(psiClass.getProject(), DocViewBundle.message("ui.docview.loading.retry"));
-                    return;
-                }
-
-                Point location = previewToolbarPanel.getLocationOnScreen();
-                location.x = MouseInfo.getPointerInfo().getLocation().x;
-                location.y += previewToolbarPanel.getHeight();
-
-                myIsPinned.set(true);
-
-                JBPopupFactory.getInstance().createListPopup(new BaseListPopupStep<>(null, DocViewUploadService.UPLOAD_OPTIONS) {
-                    @Override
-                    public @NotNull String getTextFor(UploadPlatform value) {
-                        return DocViewBundle.message("action.upload.platform", value.getDisplayName());
-                    }
-
-                    @Override
-                    public @Nullable PopupStep<?> onChosen(UploadPlatform selectedValue, boolean finalChoice) {
-                        if (!disposed && !psiClass.getProject().isDisposed()) {
-                            DocViewUploadService.getInstance(selectedValue).upload(psiClass.getProject(), selectedDocViews);
-                        }
-
-                        return FINAL_CHOICE;
-                    }
-                }).showInScreenCoordinates(previewToolbarPanel, location);
-            }
-        });
-
+        menuGroup.add(previewAction("action.upload.all", "action.upload.all.description", AllIcons.Actions.Upload,
+                this::hasCatalog, event -> {
+                    List<DocView> selected = docViewList;
+                    showUploadMenu(event, catalogToolbarPane, platform -> {
+                        Project project = psiClass.getProject();
+                        DocViewUploadService.getInstance(platform).upload(project, selected);
+                        if (selected.size() > 1) DialogUtil.restorePreviewFocus(project, rootPanel);
+                    });
+                }));
 
         // init toolbar
         ActionToolbar toolbar = ActionManager.getInstance().createActionToolbar("DocViewMenuToolbar", menuGroup, true);
@@ -763,6 +776,60 @@ public class PreviewForm implements Disposable {
         catalogToolbarPane.setBackground(UIUtil.getTextFieldBackground());
         catalogToolbarPane.add(toolbar.getComponent(), BorderLayout.WEST);
 
+    }
+
+    private boolean hasBody() {
+        return currentDocView != null && currentMarkdownText != null;
+    }
+
+    private boolean hasCatalog() {
+        return currentDocView != null && docViewList != null && !docViewList.isEmpty();
+    }
+
+    private AnAction previewAction(String title, String description, Icon icon, BooleanSupplier available,
+                                   Consumer<AnActionEvent> perform) {
+        return new AnAction(DocViewBundle.message(title), DocViewBundle.message(description), icon) {
+            @Override
+            public @NotNull ActionUpdateThread getActionUpdateThread() {
+                return ActionUpdateThread.EDT;
+            }
+
+            @Override
+            public void update(@NotNull AnActionEvent event) {
+                event.getPresentation().setEnabled(!disposed && available.getAsBoolean());
+            }
+
+            @Override
+            public void actionPerformed(@NotNull AnActionEvent event) {
+                if (!disposed && available.getAsBoolean()) perform.accept(event);
+            }
+        };
+    }
+
+    private void showUploadMenu(AnActionEvent event, JComponent toolbar, Consumer<UploadPlatform> upload) {
+        if (uploadMenu != null || !toolbar.isShowing()) return;
+        JBPopup menu = JBPopupFactory.getInstance().createListPopup(new BaseListPopupStep<>(null, DocViewUploadService.UPLOAD_OPTIONS) {
+            @Override
+            public @NotNull String getTextFor(UploadPlatform value) {
+                return DocViewBundle.message("action.upload.platform", value.getDisplayName());
+            }
+
+            @Override
+            public @Nullable PopupStep<?> onChosen(UploadPlatform platform, boolean finalChoice) {
+                if (!disposed && !psiClass.getProject().isDisposed()) upload.accept(platform);
+                return FINAL_CHOICE;
+            }
+        });
+        uploadMenu = menu;
+        Disposer.register(menu, () -> uploadMenu = null);
+        Component source = event.getInputEvent() == null ? null : event.getInputEvent().getComponent();
+        try {
+            menu.showUnderneathOf(source != null && source.isShowing() && SwingUtilities.isDescendingFrom(source, toolbar)
+                    ? source : toolbar);
+        } catch (RuntimeException | Error failure) {
+            Disposer.dispose(menu);
+            throw failure;
+        }
     }
 
     /**
@@ -837,13 +904,13 @@ public class PreviewForm implements Disposable {
         docViewQualifiedNames = Collections.unmodifiableMap(new IdentityHashMap<>(qualifiedNames));
 
         markdownCache.clear();
+        currentDocView = null;
         catalogList.setListData(items.toArray(PreviewCatalogItem[]::new));
 
         // 默认选择第一个
         if (!docViewList.isEmpty()) {
             catalogList.setSelectedIndex(0);
         } else {
-            currentDocView = null;
             showPreviewStatus(DocViewBundle.message("ui.preview.empty"));
         }
     }
@@ -927,6 +994,7 @@ public class PreviewForm implements Disposable {
         }
 
         invalidatePreviewHtml();
+        setRetryAction(null);
         currentMarkdownText = markdownText;
 
         if (markdownHtmlPanel != null) {
@@ -941,12 +1009,28 @@ public class PreviewForm implements Disposable {
         setMarkdownText(markdownText);
     }
 
+    private void setRetryAction(@Nullable Runnable action) {
+        retryAction = action;
+        // A hidden Swing child can still be listed by native accessibility clients.
+        recoveryPanel.removeAll();
+        if (action != null) recoveryPanel.add(retryButton);
+        recoveryPanel.setVisible(action != null);
+        retryButton.setVisible(action != null);
+        editTemplateLink.setVisible(false);
+        editTemplateLink.setAction(null);
+    }
+
     private void showPreviewStatus(@NotNull String message) {
+        showPreviewStatus(message, null);
+    }
+
+    private void showPreviewStatus(@NotNull String message, @Nullable Runnable retry) {
         ApplicationManager.getApplication().assertIsDispatchThread();
         if (disposed) {
             return;
         }
         invalidatePreviewHtml();
+        setRetryAction(retry);
         currentMarkdownText = null;
         setMarkdownText(message);
         queuePreviewHtml(message, false);
@@ -1012,7 +1096,7 @@ public class PreviewForm implements Disposable {
 
     private void handleLoadCancellation(long requestId) {
         if (isCurrentLoad(requestId)) {
-            showPreviewStatus(DocViewBundle.message("ui.preview.load.cancelled"));
+            showPreviewStatus(DocViewBundle.message("ui.preview.load.cancelled"), this::buildDoc);
         }
     }
 
@@ -1020,13 +1104,13 @@ public class PreviewForm implements Disposable {
         if (!isCurrentLoad(requestId)) {
             return;
         }
-        showPreviewStatus(DocViewBundle.message("ui.preview.load.failed"));
+        showPreviewStatus(DocViewBundle.message("ui.preview.load.failed"), this::buildDoc);
         DocViewNotification.notifyError(psiClass.getProject(), errorMessage(throwable));
     }
 
     private void handleRenderCancellation(long requestId) {
         if (isCurrentRender(requestId, currentDocView)) {
-            showPreviewStatus(DocViewBundle.message("ui.preview.render.cancelled"));
+            showPreviewStatus(DocViewBundle.message("ui.preview.render.cancelled"), () -> renderMarkdown(currentDocView));
         }
     }
 
@@ -1034,8 +1118,39 @@ public class PreviewForm implements Disposable {
         if (!isCurrentRender(requestId, currentDocView)) {
             return;
         }
-        showPreviewStatus(DocViewBundle.message("ui.preview.render.failed"));
+        if (throwable instanceof ParseErrorException syntax) {
+            showTemplateError(requestId, currentDocView, syntax.getLineNumber(), syntax.getColumnNumber());
+            return;
+        }
+        showPreviewStatus(DocViewBundle.message("ui.preview.render.failed"), () -> renderMarkdown(currentDocView));
         DocViewNotification.notifyError(psiClass.getProject(), errorMessage(throwable));
+    }
+
+    private void showTemplateError(long requestId, DocView selected, int line, int column) {
+        FrameworkEnum framework = selected.getType();
+        String name = framework == FrameworkEnum.DUBBO ? "Dubbo" : "Spring";
+        String message = line > 0 && column > 0
+                ? DocViewBundle.message("ui.preview.template.syntax.location", name, line, column)
+                : DocViewBundle.message("ui.preview.template.syntax", name);
+        showPreviewStatus(message, () -> renderMarkdown(selected));
+        editTemplateLink.setAction(new AbstractAction(DocViewBundle.message("template.preview.edit")) {
+            @Override
+            public void actionPerformed(java.awt.event.ActionEvent event) {
+                if (editingTemplate || !isCurrentRender(requestId, selected)) return;
+                var configurable = new TemplateConfigurable(psiClass.getProject());
+                boolean accepted;
+                editingTemplate = true;
+                try {
+                    accepted = ShowSettingsUtil.getInstance().editConfigurable(rootPanel, configurable,
+                            () -> configurable.selectTemplateError(framework, line, column));
+                } finally {
+                    editingTemplate = false;
+                }
+                if (accepted && isCurrentRender(requestId, selected)) renderMarkdown(selected);
+            }
+        });
+        recoveryPanel.add(editTemplateLink, 0);
+        editTemplateLink.setVisible(true);
     }
 
     private static String errorMessage(@NotNull Throwable throwable) {
@@ -1075,14 +1190,14 @@ public class PreviewForm implements Disposable {
     }
 
     private @Nullable SingleExportSnapshot captureSingleExport() {
-        if (currentDocView == null || currentMarkdownText == null) {
+        if (!hasBody()) {
             return null;
         }
         return new SingleExportSnapshot(currentDocView.getName(), currentMarkdownText);
     }
 
     private @Nullable AllExportSnapshot captureAllExport() {
-        if (currentDocView == null || docViewList == null) {
+        if (!hasCatalog()) {
             return null;
         }
         return new AllExportSnapshot(Objects.requireNonNullElse(docViewClassNames.get(currentDocView), "DocView"), List.copyOf(docViewList));

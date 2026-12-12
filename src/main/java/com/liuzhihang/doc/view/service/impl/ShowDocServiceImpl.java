@@ -18,10 +18,14 @@ import com.liuzhihang.doc.view.integration.impl.ShowDocFacadeServiceImpl;
 import com.liuzhihang.doc.view.notification.DocViewNotification;
 import com.liuzhihang.doc.view.enums.UploadPlatform;
 import com.liuzhihang.doc.view.service.DocViewUploadService;
+import com.liuzhihang.doc.view.service.UploadResult;
+import com.liuzhihang.doc.view.service.UploadTarget;
 import org.apache.commons.lang3.StringUtils;
 import org.jetbrains.annotations.NotNull;
 import com.liuzhihang.doc.view.service.IntegrationCredentialService;
 import com.liuzhihang.doc.view.utils.DocViewBackgroundTasks;
+
+import java.util.List;
 
 /**
  * @author liuzhihang
@@ -34,6 +38,13 @@ public final class ShowDocServiceImpl implements DocViewUploadService {
     @Override
     public @NotNull UploadPlatform platform() {
         return UploadPlatform.SHOW_DOC;
+    }
+
+    @Override
+    public boolean checkBatch(@NotNull Project project, @NotNull List<DocView> documents) {
+        record Page(String category, String title) {}
+        return DocViewUploadService.checkDistinct(project, documents,
+                document -> new Page(document.getDocTitle(), document.getName()), "notify.showdoc.target.conflict");
     }
 
     @Override
@@ -61,17 +72,17 @@ public final class ShowDocServiceImpl implements DocViewUploadService {
     }
 
     @Override
-    public void doUpload(@NotNull Project project, @NotNull DocView docView) {
-
+    public UploadResult doUpload(@NotNull Project project, @NotNull DocView docView, @NotNull UploadTarget target) {
+        boolean writeStarted = false;
         try {
             ProgressManager.checkCanceled();
             if (project.isDisposed()) throw new ProcessCanceledException();
-            ShowDocSettings settings = ShowDocSettings.getInstance(project);
             IntegrationCredentialService.ShowDocCredentials credentials = IntegrationCredentialService.getInstance(project)
                     .readShowDocCredentials();
+            if (StringUtils.isAnyBlank(credentials.apiKey(), credentials.apiToken())) return UploadResult.skipped();
 
             ShowDocUpdateRequest request = new ShowDocUpdateRequest();
-            request.setShowDocUrl(settings.getUrl());
+            request.setShowDocUrl(target.url());
             request.setApiKey(credentials.apiKey());
             request.setApiToken(credentials.apiToken());
             request.setCatName(docView.getDocTitle());
@@ -79,19 +90,19 @@ public final class ShowDocServiceImpl implements DocViewUploadService {
             request.setPageContent(DocViewData.markdownText(project, docView));
 
             ShowDocFacadeService facadeService = ApplicationManager.getApplication().getService(ShowDocFacadeServiceImpl.class);
+            if (!target.current(project)) return UploadResult.skipped();
+            writeStarted = true;
             ShowDocUpdateResponse response = facadeService.updateByApi(request);
 
             ShowDocUpdateResponse.DataInner data = response.getData();
 
-            String showDocInterfaceUrl = settings.getUrl() + "/" + data.getItemId() + "/" + data.getPageId();
+            String showDocInterfaceUrl = target.url() + "/" + data.getItemId() + "/" + data.getPageId();
 
             ProgressManager.checkCanceled();
             if (project.isDisposed()) throw new ProcessCanceledException();
-            DocViewNotification.uploadSuccess(project, DocViewBundle.message("platform.name.showdoc"), showDocInterfaceUrl);
-        } catch (ProcessCanceledException exception) {
-            throw exception;
-        } catch (Exception e) {
-            DocViewNotification.notifyError(project, DocViewBundle.message("notify.showdoc.upload.error"));
+            return UploadResult.success(showDocInterfaceUrl);
+        } catch (Exception error) {
+            return UploadResult.failure(error, writeStarted);
         }
     }
 }

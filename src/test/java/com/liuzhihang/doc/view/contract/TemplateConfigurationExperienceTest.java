@@ -385,7 +385,7 @@ public final class TemplateConfigurationExperienceTest extends LightJavaCodeInsi
         CountDownLatch previewCompleted = new CountDownLatch(1);
         CountDownLatch emptyPreviewShown = new CountDownLatch(1);
         CountDownLatch failedPreviewShown = new CountDownLatch(1);
-        String errorPrefix = DocViewBundle.message("template.preview.status.error", "");
+        String errorMessage = DocViewBundle.message("ui.preview.template.syntax.location", "Spring", 2, 5);
         TemplateSettingForm[] formRef = new TemplateSettingForm[1];
         JComponent[] rootRef = new JComponent[1];
         JLabel[] statusRef = new JLabel[1];
@@ -409,7 +409,7 @@ public final class TemplateConfigurationExperienceTest extends LightJavaCodeInsi
                     previewCompleted.countDown();
                 } else if (DocViewBundle.message("template.preview.status.empty").equals(text)) {
                     emptyPreviewShown.countDown();
-                } else if (text.startsWith(errorPrefix) && text.length() > errorPrefix.length()) {
+                } else if (text.equals(errorMessage)) {
                     failedPreviewShown.countDown();
                 }
             });
@@ -443,7 +443,7 @@ public final class TemplateConfigurationExperienceTest extends LightJavaCodeInsi
             TemplateActionTestSupport.click(rootRef[0], "template.preview.spring");
             WriteCommandAction.runWriteCommandAction(project,
                     () -> formRef[0].getSpringTemplateEditor().getDocument()
-                            .setText("#if($DocView.name)\nunfinished"));
+                            .setText("unfinished\n#if("));
             TemplateActionTestSupport.click(rootRef[0], "template.preview.spring");
             assertEquals(0, workspacesRef[0].getSelectedIndex());
         });
@@ -451,12 +451,39 @@ public final class TemplateConfigurationExperienceTest extends LightJavaCodeInsi
         assertTrue("The real form should expose a rendering failure in its status label",
                 awaitUiUpdate(failedPreviewShown));
         EdtTestUtil.runInEdtAndWait(() -> {
-            assertTrue("The status should include the localized render-error prefix",
-                    statusRef[0].getText().startsWith(errorPrefix));
-            assertTrue("The status should include a reason after the error prefix",
-                    statusRef[0].getText().length() > errorPrefix.length());
+            assertEquals(errorMessage, statusRef[0].getText());
             assertEquals("A failed render must not leave old Markdown visible", "",
                     previewEditorRef[0].getDocument().getImmutableCharSequence().toString());
+            JButton locate = component(rootRef[0], "locateTemplateError", JButton.class);
+            assertTrue(locate.isVisible());
+            locate.doClick();
+            EditorEx editor = formRef[0].getSpringTemplateEditor();
+            assertTrue(editor.getComponent().isVisible());
+            assertEquals("unfinished\n#if(", editor.getDocument().getText());
+            assertEquals(1, editor.getCaretModel().getLogicalPosition().line);
+            assertTrue(formRef[0].isModified());
+        });
+    }
+
+    public void testSampleExecutionErrorHasNoSyntaxNavigationAndDoesNotBlockApply() throws Exception {
+        CountDownLatch failed = new CountDownLatch(1);
+        String draft = "#evaluate(\"#if(\")";
+        EdtTestUtil.runInEdtAndWait(() -> {
+            TemplateSettingForm form = createForm();
+            JComponent root = form.createCenterPanel();
+            WriteCommandAction.runWriteCommandAction(project, () -> form.getSpringTemplateEditor().getDocument().setText(draft));
+            JLabel status = component(root, "previewStatusLabel", JLabel.class);
+            status.addPropertyChangeListener("text", event -> {
+                if (DocViewBundle.message("template.preview.sample.failed").equals(event.getNewValue())) failed.countDown();
+            });
+            TemplateActionTestSupport.click(root, "template.preview.spring");
+        });
+        assertTrue("A runtime error is separate from invalid draft syntax", awaitUiUpdate(failed));
+        EdtTestUtil.runInEdtAndWait(() -> {
+            TemplateSettingForm form = forms.getFirst();
+            assertFalse(component(form.createCenterPanel(), "locateTemplateError", JButton.class).isVisible());
+            form.apply();
+            assertEquals(draft, settings.getSpringTemplate());
         });
     }
 
@@ -477,7 +504,7 @@ public final class TemplateConfigurationExperienceTest extends LightJavaCodeInsi
         return update.getCount() == 0;
     }
 
-    public void testRestoreDefaultsChangesOnlyDraftUntilApply() {
+    public void testRestoreDefaultsChangesOnlyDraftUntilApply() throws Exception {
         String savedSpring = "# SAVED_SPRING\n";
         String savedDubbo = "# SAVED_DUBBO\n";
         settings.setSpringTemplate(savedSpring);
@@ -658,7 +685,8 @@ public final class TemplateConfigurationExperienceTest extends LightJavaCodeInsi
         uiTasks.get(uiTasks.size() - 1).run();
         assertEquals(2, results.size());
         assertFalse(results.get(1).isSuccess());
-        assertTrue(results.get(1).errorMessage().contains("line 3, column 2"));
+        assertEquals(DocViewBundle.message("template.preview.sample.failed"), results.get(1).errorMessage());
+        assertNull(results.get(1).syntaxError());
 
         coordinator.dispose();
     }
@@ -751,7 +779,7 @@ public final class TemplateConfigurationExperienceTest extends LightJavaCodeInsi
         });
     }
 
-    public void testTemplatePageAppliesAndResetsOnlyItsOutputSettings() {
+    public void testTemplatePageAppliesAndResetsOnlyItsOutputSettings() throws Exception {
         Settings output = Settings.getInstance(project);
         Boolean oldSeparate = output.getSeparateParam();
         Boolean oldMerge = output.getMergeExport();

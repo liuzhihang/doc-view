@@ -35,6 +35,9 @@ public class YApiSettingForm {
         this.project = project;
         urlLabel.setText(DocViewBundle.message("yapi.url"));
         projectIdLabel.setText(DocViewBundle.message("yapi.project.id"));
+        projectIdLabel.setLabelFor(projectIdTextField);
+        projectIdTextField.setToolTipText(DocViewBundle.message("notify.yapi.project.id"));
+        projectIdTextField.getAccessibleContext().setAccessibleDescription(projectIdTextField.getToolTipText());
         tokenLabel.setText(DocViewBundle.message("yapi.token"));
         clearTokenCheckBox.setText(DocViewBundle.message("integration.credentials.clear"));
         credentialStatusLabel.setText(DocViewBundle.message("integration.credentials.status.loading"));
@@ -81,24 +84,18 @@ public class YApiSettingForm {
         refreshCredentialStatus();
     }
 
-    private static Long parseProjectId(String rawProjectId) throws ConfigurationException {
+    private Long parseProjectId(String rawProjectId) throws ConfigurationException {
         String projectId = IntegrationSettingValues.trimmedOrEmpty(rawProjectId);
-        if (projectId.isEmpty()) {
-            return null;
-        }
-        if (!projectId.matches("[0-9]+")) {
-            throw new ConfigurationException(DocViewBundle.message("notify.yapi.project.id"));
-        }
-
-        try {
-            long parsedProjectId = Long.parseLong(projectId);
-            if (parsedProjectId <= 0) {
-                throw new ConfigurationException(DocViewBundle.message("notify.yapi.project.id"));
+        if (projectId.isEmpty()) return null;
+        if (projectId.matches("[0-9]+")) {
+            try {
+                long value = Long.parseLong(projectId);
+                if (value > 0) return value;
+            } catch (NumberFormatException overflow) {
+                // Report the same supported range for both overflow and invalid values.
             }
-            return parsedProjectId;
-        } catch (NumberFormatException exception) {
-            throw new ConfigurationException(DocViewBundle.message("notify.yapi.project.id"));
         }
+        throw SettingsValidation.invalidNumber(projectIdTextField, DocViewBundle.message("notify.yapi.project.id"));
     }
 
     public void reset() {

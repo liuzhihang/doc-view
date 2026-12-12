@@ -27,7 +27,7 @@
 <p><b>Help → Doc View Welcome</b> opens the bundled HTML welcome page and update summary in an editor tab.
     These pages use the IDE's JCEF support and work offline; the full user guide is maintained on GitHub and requires network access.</p>
 <p>Custom templates apply to local Markdown and ShowDoc / YuQue content. YApi uses its own structured upload format.</p>
-<p>Project documentation is a captured snapshot. Search does not regenerate it; changes to source or templates require an explicit update. Doc View includes optional tools for the built-in IDEA MCP Server. Version 1.7.3 bundles the Agent Skill for offline project or global installation and provides an optional Codex discovery check. Upload preparation runs in the background. The update fixes overloaded previews, settings navigation, and several Spring, Feign and Dubbo parsing cases.</p>
+<p>Project documentation is a captured snapshot. Search does not regenerate it; changes to source or templates require an explicit update. Doc View includes optional tools for the built-in IDEA MCP Server. Install the bundled Agent Skill offline for a project or globally. From a search result, navigate to source, copy Markdown or generate an HTTP draft. Review batch uploads and retry confirmed failures. Dubbo methods use distinct YApi paths for overloads.</p>
 <p><b>Upgrading from before 1.4.0:</b> re-enter platform credentials in the PasswordSafe-backed settings.
     Old XML credentials are not imported or automatically removed. OpenAPI 3 field requirements use
     <code>Schema.requiredMode</code> instead of the deprecated <code>Schema.required</code>.
@@ -54,17 +54,17 @@
 <p><b>Help → Doc View Welcome</b> 在编辑区打开随包 HTML 欢迎页与更新摘要，依赖 IDE 的 JCEF 支持并可离线查看。
     完整使用指南在 GitHub 维护，阅读需要网络。</p>
 <p>自定义模板影响本地 Markdown 与 ShowDoc / 语雀正文；YApi 使用独立的结构化上传格式。</p>
-<p>项目文档是生成时的快照。搜索不触发生成；修改源码或模板后需显式更新。Doc View 提供 IDEA 内置 MCP Server 的可选工具。1.7.3 新增插件内置的 Agent Skill，可离线安装到项目或全局范围，也可按需检查 Codex 发现状态。上传文档改在后台准备。本版修复重载预览、平台设置导航和多处 Spring、Feign、Dubbo 解析问题。</p>
+<p>项目文档是生成时的快照。搜索不触发生成；修改源码或模板后需显式更新。Doc View 提供 IDEA 内置 MCP Server 的可选工具。内置的 Agent Skill 可离线安装到项目或全局范围。从搜索结果可定位源码、复制 Markdown 或生成 HTTP 草稿。批量上传支持逐项核对和重试明确失败项。Dubbo 重载方法在 YApi 采用独立路径。</p>
 <p><b>从 1.4.0 之前升级：</b>请在新版设置中重新填写平台凭据，插件不迁移或自动清理旧 XML 密钥。
     OpenAPI 3 字段必填使用 <code>Schema.requiredMode</code>，不再读取已弃用的 <code>Schema.required</code>。
     具体操作见<a href="https://github.com/liuzhihang/doc-view/blob/master/docs/user-guide/integrations.md#token-与本地保存">凭据说明</a>
     和<a href="https://github.com/liuzhihang/doc-view/blob/master/docs/user-guide/settings.md">设置说明</a>。</p>
 
 <h3>Compatibility / 兼容性</h3>
-<p>Version 1.7.3 requires IntelliJ IDEA IU build 263.7307.200 or later, Java 25, and Java, Markdown and JCEF support.
+<p>Doc View requires IntelliJ IDEA IU build 263.7307.200 or later, Java 25, and Java, Markdown and JCEF support.
     Installation, updates and disabling or removing the plugin require an IDE restart.
     Exact compatibility checks cover IU build 263.7307.200; future builds are not automatically verified.</p>
-<p>1.7.3 需要 IntelliJ IDEA IU build 263.7307.200 或更高版本、Java 25，以及 Java、Markdown 和 JCEF 支持。
+<p>Doc View 需要 IntelliJ IDEA IU build 263.7307.200 或更高版本、Java 25，以及 Java、Markdown 和 JCEF 支持。
     安装、更新、停用或卸载后需重启 IDE。本次不承诺热更新或热卸载。
     已检查的精确 build 为 263.7307.200，后续版本不自动视为已验证。</p>
 <p>See the <a href="https://github.com/liuzhihang/doc-view/blob/master/docs/intellij-compatibility.md">compatibility notes</a>

@@ -17,7 +17,7 @@ import com.liuzhihang.doc.view.data.DocViewDataKeys;
 import com.liuzhihang.doc.view.dto.DocView;
 import com.liuzhihang.doc.view.enums.UploadPlatform;
 import com.liuzhihang.doc.view.service.DocViewUploadService;
-import com.liuzhihang.doc.view.ui.PreviewForm;
+import com.liuzhihang.doc.view.utils.DialogUtil;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -50,8 +50,6 @@ public class MenuUploadAllAction extends AbstractToolbarUploadAction {
         location.x = MouseInfo.getPointerInfo().getLocation().x;
         location.y += previewToolbarPanel.getHeight();
 
-        PreviewForm.myIsPinned.set(true);
-
         JBPopupFactory.getInstance()
                 .createListPopup(new BaseListPopupStep<>(null, DocViewUploadService.UPLOAD_OPTIONS) {
                     @Override
@@ -63,6 +61,7 @@ public class MenuUploadAllAction extends AbstractToolbarUploadAction {
                     public @Nullable PopupStep<?> onChosen(UploadPlatform selectedValue, boolean finalChoice) {
 
                         DocViewUploadService.getInstance(selectedValue).upload(project, docViewList);
+                        if (docViewList.size() > 1) DialogUtil.restorePreviewFocus(project, previewToolbarPanel);
 
                         return FINAL_CHOICE;
                     }

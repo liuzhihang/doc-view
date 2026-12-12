@@ -3,10 +3,10 @@ package com.liuzhihang.doc.view.action;
 import com.intellij.openapi.actionSystem.*;
 import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.editor.Editor;
-import com.intellij.openapi.fileEditor.FileDocumentManager;
 import com.intellij.openapi.project.DumbService;
 import com.intellij.openapi.project.Project;
 import com.intellij.psi.PsiClass;
+import com.intellij.psi.PsiDocumentManager;
 import com.intellij.psi.PsiFile;
 import com.intellij.psi.PsiMethod;
 import com.liuzhihang.doc.view.DocViewBundle;
@@ -42,16 +42,15 @@ public class AbstractAction extends AnAction {
     protected final @Nullable ActionContext actionContext(@NotNull AnActionEvent e) {
         Project project = e.getData(PlatformDataKeys.PROJECT);
         try {
-            // 对所有未保存的文件进行保存
-            FileDocumentManager.getInstance().saveAllDocuments();
-
             PsiFile psiFile = e.getData(CommonDataKeys.PSI_FILE);
             Editor editor = e.getData(CommonDataKeys.EDITOR);
 
             // 验证是否为空
-            if (editor == null || project == null || psiFile == null || DumbService.isDumb(project)) {
+            if (editor == null || editor.isDisposed() || project == null || project.isDisposed()
+                    || psiFile == null || !psiFile.isValid() || psiFile.getProject() != project || DumbService.isDumb(project)) {
                 throw new DocViewException(DocViewBundle.message("notify.action.invalid.context"));
             }
+            PsiDocumentManager.getInstance(project).commitDocument(editor.getDocument());
             // 获取Java类或者接口
             PsiClass targetClass = CustomPsiUtils.getTargetClass(editor, psiFile);
 

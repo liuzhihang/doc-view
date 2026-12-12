@@ -19,6 +19,8 @@ import com.liuzhihang.doc.view.integration.impl.YuQueFacadeServiceImpl;
 import com.liuzhihang.doc.view.notification.DocViewNotification;
 import com.liuzhihang.doc.view.enums.UploadPlatform;
 import com.liuzhihang.doc.view.service.DocViewUploadService;
+import com.liuzhihang.doc.view.service.UploadResult;
+import com.liuzhihang.doc.view.service.UploadTarget;
 import com.liuzhihang.doc.view.service.IntegrationCredentialService;
 import com.liuzhihang.doc.view.service.document.ProjectDocumentFormat;
 import com.liuzhihang.doc.view.utils.DocViewBackgroundTasks;
@@ -26,7 +28,6 @@ import org.apache.commons.lang3.StringUtils;
 import org.jetbrains.annotations.NotNull;
 
 import java.nio.charset.StandardCharsets;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
@@ -47,16 +48,7 @@ public final class YuQueServiceImpl implements DocViewUploadService {
 
     @Override
     public boolean checkBatch(@NotNull Project project, @NotNull List<DocView> documents) {
-        var targets = new HashSet<String>();
-        for (DocView document : documents) {
-            ProgressManager.checkCanceled();
-            if (project.isDisposed()) throw new ProcessCanceledException();
-            if (!targets.add(slug(document))) {
-                DocViewNotification.notifyError(project, DocViewBundle.message("notify.yuque.target.conflict"));
-                return false;
-            }
-        }
-        return true;
+        return DocViewUploadService.checkDistinct(project, documents, YuQueServiceImpl::slug, "notify.yuque.target.conflict");
     }
 
     private static String slug(DocView document) {
@@ -98,18 +90,19 @@ public final class YuQueServiceImpl implements DocViewUploadService {
     }
 
     @Override
-    public void doUpload(@NotNull Project project, @NotNull DocView docView) {
-
+    public UploadResult doUpload(@NotNull Project project, @NotNull DocView docView, @NotNull UploadTarget target) {
+        boolean writeStarted = false;
         try {
             ProgressManager.checkCanceled();
             if (project.isDisposed()) throw new ProcessCanceledException();
-            YuQueSettings settings = YuQueSettings.getInstance(project);
             String token = IntegrationCredentialService.getInstance(project).readToken(IntegrationCredentialService.Provider.YUQUE);
+            if (StringUtils.isBlank(token)) return UploadResult.skipped();
             YuQueFacadeService facadeService = ApplicationManager.getApplication().getService(YuQueFacadeServiceImpl.class);
-            String apiUrl = settings.getApiUrl();
-            String siteUrl = settings.getUrl();
-            String namespace = settings.getNamespace();
+            String apiUrl = target.apiUrl();
+            String siteUrl = target.url();
+            String namespace = target.namespace();
             String slug = slug(docView);
+            if (!target.current(project)) return UploadResult.skipped();
             YuQueResponse doc = facadeService.getDoc(apiUrl, token, namespace, slug);
             ProgressManager.checkCanceled();
             if (project.isDisposed()) throw new ProcessCanceledException();
@@ -121,6 +114,8 @@ public final class YuQueServiceImpl implements DocViewUploadService {
                 yuQueCreate.setTitle(docView.getName());
                 yuQueCreate.setSlug(slug);
                 yuQueCreate.setBody(DocViewData.markdownText(project, docView));
+                if (!target.current(project)) return UploadResult.skipped();
+                writeStarted = true;
                 yuQueResponse = facadeService.create(apiUrl, token, namespace, yuQueCreate);
 
             } else {
@@ -129,17 +124,17 @@ public final class YuQueServiceImpl implements DocViewUploadService {
                 yuQueCreate.setTitle(docView.getName());
                 yuQueCreate.setSlug(slug);
                 yuQueCreate.setBody(DocViewData.markdownText(project, docView));
+                if (!target.current(project)) return UploadResult.skipped();
+                writeStarted = true;
                 yuQueResponse = facadeService.update(apiUrl, token, namespace, doc.getData().getId(), yuQueCreate);
             }
 
             String yuQueDocUrl = siteUrl + "/" + namespace + "/" + yuQueResponse.getData().getSlug();
             ProgressManager.checkCanceled();
             if (project.isDisposed()) throw new ProcessCanceledException();
-            DocViewNotification.uploadSuccess(project, DocViewBundle.message("platform.name.yuque"), yuQueDocUrl);
-        } catch (ProcessCanceledException exception) {
-            throw exception;
-        } catch (Exception e) {
-            DocViewNotification.notifyError(project, DocViewBundle.message("notify.yuque.upload.error"));
+            return UploadResult.success(yuQueDocUrl);
+        } catch (Exception error) {
+            return UploadResult.failure(error, writeStarted);
         }
     }
 }

@@ -1,5 +1,7 @@
 package com.liuzhihang.doc.view.ui;
 
+import com.intellij.openapi.progress.ProcessCanceledException;
+import com.liuzhihang.doc.view.DocViewBundle;
 import com.liuzhihang.doc.view.enums.FrameworkEnum;
 
 import java.util.Objects;
@@ -14,21 +16,9 @@ public final class TemplatePreviewCoordinator {
         String render(String template, FrameworkEnum framework) throws Exception;
     }
 
-    public record Result(String markdown, String html, String errorMessage) {
+    public record Result(String markdown, String html, String errorMessage, TemplateSyntaxError syntaxError) {
         public boolean isSuccess() {
             return errorMessage == null;
-        }
-
-        public static Result success(String markdown) {
-            return new Result(markdown, null, null);
-        }
-
-        public static Result failure(Throwable error) {
-            String message = error.getMessage();
-            if (message == null || message.isBlank()) {
-                message = error.getClass().getSimpleName();
-            }
-            return new Result(null, null, message);
         }
     }
 
@@ -64,10 +54,17 @@ public final class TemplatePreviewCoordinator {
             }
             Result result;
             try {
-                String markdown = renderer.render(template, framework);
-                result = new Result(markdown, htmlRenderer == null ? null : htmlRenderer.apply(markdown), null);
-            } catch (Exception error) {
-                result = Result.failure(error);
+                TemplateSyntaxError syntax = TemplateSyntaxError.check(template, framework);
+                if (syntax != null) {
+                    result = new Result(null, null, syntax.message(), syntax);
+                } else {
+                    String markdown = renderer.render(template, framework);
+                    result = new Result(markdown, htmlRenderer == null ? null : htmlRenderer.apply(markdown), null, null);
+                }
+            } catch (ProcessCanceledException cancelled) {
+                throw cancelled;
+            } catch (Exception ignored) {
+                result = new Result(null, null, DocViewBundle.message("template.preview.sample.failed"), null);
             }
             Result completedResult = result;
             uiExecutor.accept(() -> {

@@ -4,6 +4,7 @@ import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.application.ModalityState;
 import com.intellij.openapi.progress.ProcessCanceledException;
 import com.intellij.openapi.project.Project;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
@@ -21,12 +22,24 @@ public final class FileEditorOpenSupport {
                                       BooleanSupplier isCurrent,
                                       Consumer<? super T> onOpened,
                                       Consumer<Throwable> onFailure) {
+        whenOpened(project, openResult, isCurrent, onOpened, onFailure, null);
+    }
+
+    /** Callers that own pending UI may opt in to a current request's cancellation. */
+    public static <T> void whenOpened(Project project,
+                                      CompletableFuture<T> openResult,
+                                      BooleanSupplier isCurrent,
+                                      Consumer<? super T> onOpened,
+                                      Consumer<Throwable> onFailure,
+                                      @Nullable Runnable onCancelled) {
         openResult.whenComplete((result, failure) -> {
             Throwable cause = unwrap(failure);
-            if (isCancellation(cause) || project.isDisposed()) return;
+            boolean cancelled = isCancellation(cause);
+            if (project.isDisposed() || (cancelled && onCancelled == null)) return;
             ApplicationManager.getApplication().invokeLater(() -> {
                 if (project.isDisposed() || !isCurrent.getAsBoolean()) return;
-                if (cause == null) onOpened.accept(result);
+                if (cancelled) onCancelled.run();
+                else if (cause == null) onOpened.accept(result);
                 else onFailure.accept(cause);
             }, ModalityState.any());
         });

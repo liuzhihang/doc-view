@@ -51,6 +51,20 @@ public final class WelcomeLocaleTest extends TestCase {
         }
     }
 
+    public void testHighlightsExplainTheNewWorkflowAndYApiDestinationChange() throws Exception {
+        for (String page : List.of("welcome", "updates")) {
+            String english = WelcomeDocuments.render(page, "1.7.4-SNAPSHOT", THEME, true, Locale.US);
+            String chinese = WelcomeDocuments.render(page, "1.7.4-SNAPSHOT", THEME, true, Locale.SIMPLIFIED_CHINESE);
+            for (String html : List.of(english, chinese)) {
+                assertTrue(html.contains("1.7.4-SNAPSHOT"));
+                assertTrue(html.contains(".http"));
+                assertTrue(html.contains("YApi") && html.contains("Dubbo"));
+            }
+            assertTrue(english.contains("new path"));
+            assertTrue(chinese.contains("新路径"));
+        }
+    }
+
     public void testNotificationStateLabelsFollowThePageLanguage() throws Exception {
         String english = WelcomeDocuments.render("welcome", "1.3.14", THEME, false, Locale.US);
         String chinese = WelcomeDocuments.render("welcome", "1.3.14", THEME, false, Locale.SIMPLIFIED_CHINESE);

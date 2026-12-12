@@ -48,6 +48,22 @@ public final class PluginLocalizationTest extends TestCase {
         }
     }
 
+    public void testDocumentIntegrityMessagesProtectLocalEditsBeforeRetrying() throws Exception {
+        Properties english = load(BASE_BUNDLE);
+        Properties chinese = load(SIMPLIFIED_CHINESE_BUNDLE);
+        for (String key : List.of("project.library.status.invalid", "project.library.status.inconsistent",
+                "project.export.conflict")) {
+            assertTrue(key, english.getProperty(key).toLowerCase(Locale.ROOT).contains("back up"));
+            assertTrue(key, chinese.getProperty(key).contains("备份"));
+        }
+        for (Properties bundle : List.of(english, chinese)) {
+            String conflict = bundle.getProperty("project.export.conflict");
+            assertTrue(conflict.contains("{0}"));
+            assertFalse(conflict.toLowerCase(Locale.ROOT).contains("cancel"));
+            assertFalse(conflict.contains("取消"));
+        }
+    }
+
     public void testEnglishBaseContainsOnlyEnglishUiMessages() throws Exception {
         Properties base = load(BASE_BUNDLE);
         Set<String> untranslated = new TreeSet<>();

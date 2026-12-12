@@ -30,9 +30,11 @@ import com.intellij.openapi.editor.Document;
 import com.intellij.openapi.editor.Editor;
 import com.intellij.openapi.editor.EditorFactory;
 import com.intellij.openapi.editor.colors.EditorColorsManager;
+import com.intellij.openapi.editor.ScrollType;
 import com.intellij.openapi.editor.ex.EditorEx;
 import com.intellij.openapi.fileTypes.FileType;
 import com.intellij.openapi.fileTypes.FileTypeManager;
+import com.intellij.openapi.options.ConfigurationException;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.Disposer;
 import com.intellij.openapi.ui.DialogWrapper;
@@ -117,6 +119,8 @@ public final class TemplateSettingForm extends DialogWrapper {
     private JTextArea variableDescriptionArea;
     private JButton insertVariableButton;
     private JLabel previewStatusLabel;
+    private JButton locateTemplateError;
+    private TemplateSyntaxError previewSyntaxError;
     private JCheckBox separateParamCheckBox;
     private JCheckBox mergeExportCheckBox;
     private JBTextField prefix1Field;
@@ -151,6 +155,24 @@ public final class TemplateSettingForm extends DialogWrapper {
 
     public void selectWorkspace(boolean output) {
         workspaceTabs.setSelectedIndex(output ? 1 : 0);
+    }
+
+    /** Velocity reports one-based positions and can point just past the end of an incomplete template. */
+    public void selectTemplateError(FrameworkEnum framework, int line, int column) {
+        selectWorkspace(false);
+        boolean dubbo = framework == FrameworkEnum.DUBBO;
+        templateTabledPane.setSelectedIndex(dubbo ? 1 : 0);
+        showTemplateEditor();
+        EditorEx editor = dubbo ? dubboTemplateEditor : springTemplateEditor;
+        Document document = editor.getDocument();
+        if (line > 0 && column > 0 && document.getTextLength() > 0) {
+            int row = Math.min(line, document.getLineCount()) - 1;
+            int start = document.getLineStartOffset(row);
+            int end = document.getLineEndOffset(row);
+            editor.getCaretModel().moveToOffset(start + Math.min(column - 1, end - start));
+            editor.getScrollingModel().scrollToCaret(ScrollType.MAKE_VISIBLE);
+        }
+        editor.getContentComponent().requestFocusInWindow();
     }
 
     private void buildUi() {
@@ -210,6 +232,14 @@ public final class TemplateSettingForm extends DialogWrapper {
         previewStatusLabel = new JBLabel(DocViewBundle.message("template.preview.status.initial"));
         previewStatusLabel.setName("previewStatusLabel");
         previewHeader.add(previewStatusLabel, BorderLayout.CENTER);
+        locateTemplateError = new JButton(DocViewBundle.message("template.syntax.locate"));
+        locateTemplateError.setName("locateTemplateError");
+        locateTemplateError.setVisible(false);
+        locateTemplateError.addActionListener(event -> {
+            TemplateSyntaxError error = previewSyntaxError;
+            if (error != null) selectTemplateError(error.framework(), error.line(), error.column());
+        });
+        previewHeader.add(locateTemplateError, BorderLayout.EAST);
         previewPanel.add(previewHeader, BorderLayout.NORTH);
         previewPanel.add(previewEditor.getComponent(), BorderLayout.CENTER);
         if (JBCefApp.isSupported()) {
@@ -448,15 +478,8 @@ public final class TemplateSettingForm extends DialogWrapper {
         DefaultActionGroup more = new DefaultActionGroup(DocViewBundle.message("template.actions.more"), true);
         more.getTemplatePresentation().setDescription(DocViewBundle.message("template.actions.more"));
         more.getTemplatePresentation().setIcon(AllIcons.Actions.More);
-        more.add(new DumbAwareAction(DocViewBundle.message("template.restore.defaults"),
-                DocViewBundle.message("template.restore.defaults.help"), AllIcons.Actions.Rollback) {
-            @Override public void actionPerformed(@NotNull AnActionEvent event) {
-                if (Messages.showOkCancelDialog(project, DocViewBundle.message("template.restore.confirm.message"),
-                        DocViewBundle.message("template.restore.defaults"), DocViewBundle.message("template.restore.confirm.action"),
-                        Messages.getCancelButton(), Messages.getQuestionIcon()) == Messages.OK) restoreDefaultsDraft();
-            }
-            @Override public @NotNull ActionUpdateThread getActionUpdateThread() { return ActionUpdateThread.EDT; }
-        });
+        more.add(restoreAction(false));
+        more.add(restoreAction(true));
         actions.add(more);
         ActionToolbar toolbar = ActionManager.getInstance().createActionToolbar("DocViewTemplateActions", actions, true);
         toolbar.setTargetComponent(target);
@@ -505,6 +528,7 @@ public final class TemplateSettingForm extends DialogWrapper {
 
     private void invalidatePreviewForDraftChange() {
         if (suppressPreviewInvalidation) return;
+        clearSyntaxError();
         long invalidation = previewCoordinator.invalidate();
         ApplicationManager.getApplication().invokeLater(() -> {
             if (!previewCoordinator.isCurrent(invalidation) || isDisposed() || project.isDisposed()
@@ -674,14 +698,29 @@ public final class TemplateSettingForm extends DialogWrapper {
         return templateTabledPane.getSelectedIndex() == 1 ? dubboTemplateEditor : springTemplateEditor;
     }
 
-    private void restoreDefaultsDraft() {
-        showTemplateEditor();
-        String spring = DocViewBundle.message("template.spring.init");
-        String dubbo = DocViewBundle.message("template.dubbo.init");
-        WriteCommandAction.runWriteCommandAction(project, () -> {
-            springTemplateEditor.getDocument().setText(spring);
-            dubboTemplateEditor.getDocument().setText(dubbo);
-        });
+    private DumbAwareAction restoreAction(boolean all) {
+        String title = DocViewBundle.message(all ? "template.restore.defaults" : "template.restore.current");
+        String help = DocViewBundle.message(all ? "template.restore.defaults.help" : "template.restore.current.help");
+        return new DumbAwareAction(title, help, AllIcons.Actions.Rollback) {
+            @Override public void actionPerformed(@NotNull AnActionEvent event) {
+                EditorEx current = selectedTemplateEditor();
+                String message = all ? DocViewBundle.message("template.restore.confirm.message")
+                        : DocViewBundle.message("template.restore.current.confirm",
+                        current == springTemplateEditor ? "Spring" : "Dubbo");
+                if (Messages.showOkCancelDialog(project, message, title, DocViewBundle.message("template.restore.confirm.action"),
+                        Messages.getCancelButton(), Messages.getQuestionIcon()) != Messages.OK) return;
+                showTemplateEditor();
+                WriteCommandAction.runWriteCommandAction(project, () -> {
+                    if (all || current == springTemplateEditor) {
+                        springTemplateEditor.getDocument().setText(DocViewBundle.message("template.spring.init"));
+                    }
+                    if (all || current == dubboTemplateEditor) {
+                        dubboTemplateEditor.getDocument().setText(DocViewBundle.message("template.dubbo.init"));
+                    }
+                });
+            }
+            @Override public @NotNull ActionUpdateThread getActionUpdateThread() { return ActionUpdateThread.EDT; }
+        };
     }
 
     private void showPreview(EditorEx editor) {
@@ -701,13 +740,16 @@ public final class TemplateSettingForm extends DialogWrapper {
         EditorEx editor = activePreviewEditor;
         if (editor == null || isDisposed() || project.isDisposed()) return;
         FrameworkEnum framework = editor == dubboTemplateEditor ? FrameworkEnum.DUBBO : FrameworkEnum.SPRING;
+        clearSyntaxError();
         setPreviewText("");
         previewStatusLabel.setText(DocViewBundle.message("template.preview.status.loading"));
         previewCoordinator.requestPreview(documentText(editor), framework, result -> {
             if (isDisposed()) return;
             if (!result.isSuccess()) {
                 setPreviewText("");
-                previewStatusLabel.setText(DocViewBundle.message("template.preview.status.error", result.errorMessage()));
+                previewSyntaxError = result.syntaxError();
+                locateTemplateError.setVisible(previewSyntaxError != null);
+                previewStatusLabel.setText(result.errorMessage());
             } else if (result.markdown().isEmpty()) {
                 setPreviewText("");
                 previewStatusLabel.setText(DocViewBundle.message("template.preview.status.empty"));
@@ -719,9 +761,15 @@ public final class TemplateSettingForm extends DialogWrapper {
         });
     }
 
+    private void clearSyntaxError() {
+        previewSyntaxError = null;
+        locateTemplateError.setVisible(false);
+    }
+
     private void showTemplateEditor() {
         previewCoordinator.invalidate();
         if (activePreviewEditor == null) return;
+        clearSyntaxError();
         EditorEx editor = activePreviewEditor;
         JPanel content = templateContents.get(editor);
         ((CardLayout) content.getLayout()).show(content, "editor");
@@ -770,12 +818,23 @@ public final class TemplateSettingForm extends DialogWrapper {
                 || !Objects.equals(trimToEmpty(outputSettings.getPrefixSymbol2()), prefix2Field.getText().trim());
     }
 
-    public void apply() {
+    public void apply() throws ConfigurationException {
         if (springTemplateEditor == null || dubboTemplateEditor == null || separateParamCheckBox == null
                 || mergeExportCheckBox == null || prefix1Field == null || prefix2Field == null) return;
+        String spring = documentText(springTemplateEditor);
+        String dubbo = documentText(dubboTemplateEditor);
+        TemplateSyntaxError error = TemplateSyntaxError.first(project, spring, dubbo);
+        if (isDisposed() || project.isDisposed() || !spring.equals(documentText(springTemplateEditor))
+                || !dubbo.equals(documentText(dubboTemplateEditor))) {
+            throw new ConfigurationException(DocViewBundle.message("template.syntax.changed"));
+        }
+        if (error != null) {
+            selectTemplateError(error.framework(), error.line(), error.column());
+            throw new ConfigurationException(error.message());
+        }
         TemplateSettings settings = TemplateSettings.getInstance(project);
-        settings.setSpringTemplate(documentText(springTemplateEditor));
-        settings.setDubboTemplate(documentText(dubboTemplateEditor));
+        settings.setSpringTemplate(spring);
+        settings.setDubboTemplate(dubbo);
         Settings outputSettings = Settings.getInstance(project);
         boolean refreshTables = tableOptionsModified(outputSettings);
         outputSettings.setSeparateParam(separateParamCheckBox.isSelected());

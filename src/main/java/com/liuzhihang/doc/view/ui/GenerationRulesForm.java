@@ -196,7 +196,8 @@ public final class GenerationRulesForm {
             limit = Integer.parseInt(commentTitleMaxLengthField.getText().trim());
             if (limit < 1 || limit > 200) throw new NumberFormatException();
         } catch (NumberFormatException exception) {
-            throw new ConfigurationException(DocViewBundle.message("settings.doc.comment.title.limit.error"));
+            throw SettingsValidation.invalidNumber(commentTitleMaxLengthField,
+                    DocViewBundle.message("settings.doc.comment.title.limit.error"));
         }
         Settings settings = Settings.getInstance(project);
         settings.setCommentTitleMaxLength(limit);
@@ -214,6 +215,7 @@ public final class GenerationRulesForm {
         settings.setDescUseSwagger(descSwaggerCheckBox.isSelected());
         settings.setRequiredUseCommentTag(requireCommentTagCheckBox.isSelected());
         settings.setFieldNameJsonProperty(fieldNameJsonPropertyCheckBox.isSelected());
+        commentTitleMaxLengthField.setText(Integer.toString(limit));
     }
 
     public void reset() {

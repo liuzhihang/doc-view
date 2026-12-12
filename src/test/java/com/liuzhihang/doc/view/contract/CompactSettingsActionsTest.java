@@ -25,9 +25,11 @@ public final class CompactSettingsActionsTest extends LightJavaCodeInsightFixtur
                 assertTrue(actions[0] instanceof ToggleAction);
                 assertTrue(actions[1] instanceof ToggleAction);
                 assertTrue(actions[2] instanceof ActionGroup);
-                assertEquals(1, ((ActionGroup) actions[2]).getChildren(null).length);
-                assertEquals(DocViewBundle.message("template.restore.defaults"),
+                assertEquals(2, ((ActionGroup) actions[2]).getChildren(null).length);
+                assertEquals(DocViewBundle.message("template.restore.current"),
                         ((ActionGroup) actions[2]).getChildren(null)[0].getTemplatePresentation().getText());
+                assertEquals(DocViewBundle.message("template.restore.defaults"),
+                        ((ActionGroup) actions[2]).getChildren(null)[1].getTemplatePresentation().getText());
                 for (AnAction action : actions) {
                     assertNotNull(action.getTemplatePresentation().getIcon());
                     assertFalse(action.getTemplatePresentation().getText().isBlank());
@@ -38,6 +40,31 @@ public final class CompactSettingsActionsTest extends LightJavaCodeInsightFixtur
             assertNull(find(root, "toggleVariablesButton"));
             assertNull(find(root, "previewSpringButton"));
         } finally { form.disposeIfNeeded(); }
+    }
+
+    public void testRestoreCurrentPreservesOtherUnsavedTemplate() {
+        TemplateSettingForm form = new TemplateSettingForm(getProject());
+        var previous = TestDialogManager.setTestDialog(message -> Messages.CANCEL);
+        try {
+            JComponent root = form.createCenterPanel();
+            var spring = form.getSpringTemplateEditor().getDocument();
+            var dubbo = form.getDubboTemplateEditor().getDocument();
+            WriteCommandAction.runWriteCommandAction(getProject(), () -> {
+                spring.setText("spring draft");
+                dubbo.setText("dubbo draft");
+            });
+            click(root, "template.restore.current");
+            assertEquals("spring draft", spring.getText());
+            TestDialogManager.setTestDialog(message -> Messages.OK);
+            click(root, "template.restore.current");
+            assertEquals(DocViewBundle.message("template.spring.init"), spring.getText());
+            assertEquals("dubbo draft", dubbo.getText());
+            WriteCommandAction.runWriteCommandAction(getProject(), () -> spring.setText("new draft"));
+            ((JTabbedPane) find(root, "templateFrameworkTabs")).setSelectedIndex(1);
+            click(root, "template.restore.current");
+            assertEquals("new draft", spring.getText());
+            assertEquals(DocViewBundle.message("template.dubbo.init"), dubbo.getText());
+        } finally { TestDialogManager.setTestDialog(previous); form.disposeIfNeeded(); }
     }
 
     public void testRestoreCancelPreservesPreviewAndConfirmOnlyChangesDraft() {

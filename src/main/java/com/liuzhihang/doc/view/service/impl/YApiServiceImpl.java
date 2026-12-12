@@ -16,7 +16,9 @@ import com.liuzhihang.doc.view.dto.Header;
 import com.liuzhihang.doc.view.dto.Param;
 import com.liuzhihang.doc.view.enums.ContentTypeEnum;
 import com.liuzhihang.doc.view.integration.YApiFacadeService;
+import com.liuzhihang.doc.view.integration.dto.YApiBodyForm;
 import com.liuzhihang.doc.view.integration.dto.YApiCat;
+import com.liuzhihang.doc.view.integration.dto.YApiParam;
 import com.liuzhihang.doc.view.integration.dto.YApiHeader;
 import com.liuzhihang.doc.view.integration.dto.YApiQuery;
 import com.liuzhihang.doc.view.integration.dto.YapiSave;
@@ -24,11 +26,15 @@ import com.liuzhihang.doc.view.integration.impl.YApiFacadeServiceImpl;
 import com.liuzhihang.doc.view.notification.DocViewNotification;
 import com.liuzhihang.doc.view.enums.UploadPlatform;
 import com.liuzhihang.doc.view.service.DocViewUploadService;
+import com.liuzhihang.doc.view.service.UploadResult;
+import com.liuzhihang.doc.view.service.UploadTarget;
 import com.liuzhihang.doc.view.service.IntegrationCredentialService;
+import com.liuzhihang.doc.view.service.document.ProjectDocumentFormat;
 import com.liuzhihang.doc.view.utils.DocViewBackgroundTasks;
 import org.apache.commons.lang3.StringUtils;
 import org.jetbrains.annotations.NotNull;
 
+import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.stream.Collectors;
 
@@ -47,6 +53,20 @@ public final class YApiServiceImpl implements DocViewUploadService {
     @Override
     public @NotNull UploadPlatform platform() {
         return UploadPlatform.YAPI;
+    }
+
+    private record Endpoint(String method, String path) {}
+
+    private static Endpoint endpoint(DocView doc) {
+        if (!"Dubbo".equals(doc.getMethod())) return new Endpoint(doc.getMethod(), doc.getPath());
+        String name = StringUtils.substringAfterLast(doc.getPath(), "#");
+        String hash = ProjectDocumentFormat.sha256(doc.getApiIdentity().getBytes(StandardCharsets.UTF_8));
+        return new Endpoint("POST", "/Dubbo/" + name + "-" + hash.substring(0, 24));
+    }
+
+    @Override
+    public boolean checkBatch(@NotNull Project project, @NotNull List<DocView> documents) {
+        return DocViewUploadService.checkDistinct(project, documents, YApiServiceImpl::endpoint, "notify.yapi.target.conflict");
     }
 
     @Override
@@ -76,77 +96,115 @@ public final class YApiServiceImpl implements DocViewUploadService {
     }
 
     @Override
-    public void doUpload(@NotNull Project project, @NotNull DocView docView) {
-
+    public UploadResult doUpload(@NotNull Project project, @NotNull DocView docView, @NotNull UploadTarget target) {
+        boolean writeStarted = false;
         try {
             ProgressManager.checkCanceled();
             if (project.isDisposed()) throw new ProcessCanceledException();
-            YApiSettings settings = YApiSettings.getInstance(project);
             String token = IntegrationCredentialService.getInstance(project).readToken(IntegrationCredentialService.Provider.YAPI);
+            if (StringUtils.isBlank(token)) return UploadResult.skipped();
 
             YApiFacadeService facadeService = ApplicationManager.getApplication().getService(YApiFacadeServiceImpl.class);
 
-            YApiCat cat = getOrAddCat(settings, token, docView.getDocTitle());
-
-            YapiSave save = new YapiSave();
-            save.setYapiUrl(settings.getUrl());
+            YapiSave save = buildRequest(docView);
+            save.setYapiUrl(target.url());
             save.setToken(token);
-            save.setProjectId(settings.getProjectId());
+            save.setProjectId(target.projectId());
+            if (!target.current(project)) return UploadResult.skipped();
+            List<YApiCat> categories = facadeService.getCatMenu(target.url(), target.projectId(), token);
+            YApiCat cat = categories.stream().filter(item -> Objects.equals(item.getName(), docView.getDocTitle()))
+                    .findFirst().orElse(null);
+            if (cat == null) {
+                cat = new YApiCat();
+                cat.setYapiUrl(target.url());
+                cat.setProjectId(target.projectId());
+                cat.setName(docView.getDocTitle());
+                cat.setToken(token);
+                if (!target.current(project)) return UploadResult.skipped();
+                writeStarted = true;
+                cat = facadeService.addCat(cat);
+            }
             save.setCatId(cat.getId());
-
-            if ("Dubbo".equals(docView.getMethod())) {
-                // dubbo 接口处理
-                String docPath = docView.getPath();
-                save.setPath("/Dubbo/" + docPath.substring(docPath.lastIndexOf('#') + 1));
-                save.setMethod("POST");
-            } else {
-                save.setMethod(docView.getMethod());
-                save.setPath(docView.getPath());
-            }
-            // 枚举: raw,form,json
-            save.setReqBodyType(docView.getContentType().toString().toLowerCase());
-            save.setReqBodyForm(new ArrayList<>());
-            save.setReqParams(new ArrayList<>());
-            save.setReqHeaders(buildReqHeaders(docView.getHeaderList()));
-            save.setReqQuery(buildReqQuery(docView.getReqParamList()));
-            save.setResBodyType("json");
-            save.setResBody(buildJsonSchema(docView.getRespBody().getChildList()));
-            save.setMarkdown(buildDesc(docView));
-            save.setTitle(docView.getName());
-
-            if (docView.getContentType().equals(ContentTypeEnum.JSON)) {
-                save.setReqBodyIsJsonSchema(true);
-                save.setReqBodyOther(buildJsonSchema(docView.getReqBody().getChildList()));
-            }
-
+            if (!target.current(project)) return UploadResult.skipped();
+            writeStarted = true;
             facadeService.save(save);
 
-            String yapiInterfaceUrl = settings.getUrl() + "/project/" + settings.getProjectId() + "/interface/api/cat_" + cat.getId();
+            String yapiInterfaceUrl = target.url() + "/project/" + target.projectId() + "/interface/api/cat_" + cat.getId();
 
             ProgressManager.checkCanceled();
             if (project.isDisposed()) throw new ProcessCanceledException();
-            DocViewNotification.uploadSuccess(project, DocViewBundle.message("platform.name.yapi"), yapiInterfaceUrl);
-        } catch (ProcessCanceledException exception) {
-            throw exception;
-        } catch (Exception e) {
-            DocViewNotification.notifyError(project, DocViewBundle.message("notify.yapi.upload.error"));
+            return UploadResult.success(yapiInterfaceUrl);
+        } catch (Exception error) {
+            return UploadResult.failure(error, writeStarted);
         }
+    }
 
+    private YapiSave buildRequest(DocView doc) {
+        Endpoint target = endpoint(doc);
+        ContentTypeEnum type = "Dubbo".equals(doc.getMethod()) ? ContentTypeEnum.JSON : doc.getContentType();
+        YapiSave save = new YapiSave();
+        save.setMethod(target.method());
+        save.setPath(target.path());
+        save.setTitle(doc.getName());
+        save.setReqBodyType(type.name().toLowerCase(Locale.ROOT));
+        save.setReqHeaders(buildReqHeaders(doc.getHeaderList()));
+        var path = new ArrayList<YApiParam>();
+        var form = new ArrayList<YApiBodyForm>();
+        var query = new ArrayList<Param>();
+        if (doc.getReqParamList() != null) {
+            for (Param param : doc.getReqParamList()) {
+                ProgressManager.checkCanceled();
+                switch (param.getLocation()) {
+                    case PATH -> {
+                        var item = new YApiParam();
+                        item.setName(bindingName(param));
+                        item.setExample(param.getExample());
+                        item.setDesc(param.getDesc());
+                        path.add(item);
+                    }
+                    case FORM -> {
+                        var item = new YApiBodyForm();
+                        item.setName(bindingName(param));
+                        item.setType("text");
+                        item.setExample(param.getExample());
+                        item.setDesc(param.getDesc());
+                        item.setRequired(Boolean.TRUE.equals(param.getRequired()) ? "1" : "0");
+                        form.add(item);
+                    }
+                    case QUERY -> query.add(param);
+                    case OMITTED -> { /* Documented binding with no matching YApi parameter section. */ }
+                }
+            }
+        }
+        save.setReqParams(path);
+        save.setReqBodyForm(form);
+        save.setReqQuery(buildReqQuery(query));
+        if (type == ContentTypeEnum.JSON) {
+            save.setReqBodyIsJsonSchema(true);
+            save.setReqBodyOther(buildJsonSchema(doc.getReqBody().getChildList()));
+        }
+        save.setResBody(buildJsonSchema(doc.getRespBody().getChildList()));
+        save.setMarkdown(buildDesc(doc, type));
+        return save;
+    }
+
+    private static String bindingName(Param param) {
+        return StringUtils.defaultIfBlank(param.getBindingName(), param.getName());
     }
 
     /**
      * 构造描述信息
      */
     @NotNull
-    private String buildDesc(DocView docView) {
+    private String buildDesc(DocView docView, ContentTypeEnum type) {
 
 
         return "**接口名称:**\n\n"
                 + docView.getName() + "\n\n"
                 + "**接口描述:**\n\n"
-                + docView.getDesc() + "\n\n"
+                + StringUtils.defaultString(docView.getDesc()) + "\n\n"
                 + "**请求示例:**\n\n"
-                + "```" + docView.getContentType() + "\n" +
+                + "```" + type + "\n" +
                 (docView.getReqBodyExample() == null ? "" : docView.getReqBodyExample()) + "\n" +
                 "```" + "\n\n"
                 + "**返回示例:**\n\n"
@@ -258,11 +316,11 @@ public final class YApiServiceImpl implements DocViewUploadService {
 
         return paramList.stream().map(param -> {
             YApiQuery apiQuery = new YApiQuery();
-            apiQuery.setName(param.getName());
+            apiQuery.setName(bindingName(param));
             apiQuery.setType(param.getType());
             apiQuery.setExample(param.getExample());
             apiQuery.setDesc(param.getDesc());
-            apiQuery.setRequired(param.getRequired() ? "1" : "0");
+            apiQuery.setRequired(Boolean.TRUE.equals(param.getRequired()) ? "1" : "0");
             return apiQuery;
         }).collect(Collectors.toList());
 
@@ -276,7 +334,7 @@ public final class YApiServiceImpl implements DocViewUploadService {
 
         return headerList.stream().map(header -> {
             YApiHeader apiHeader = new YApiHeader();
-            apiHeader.setName(header.getName());
+            apiHeader.setName(StringUtils.defaultIfBlank(header.getBindingName(), header.getName()));
             apiHeader.setDesc(header.getDesc());
             apiHeader.setValue(header.getValue());
             apiHeader.setRequired(header.getRequired() ? "1" : "0");
@@ -285,30 +343,4 @@ public final class YApiServiceImpl implements DocViewUploadService {
 
 
     }
-
-    @NotNull
-    private YApiCat getOrAddCat(@NotNull YApiSettings settings, @NotNull String token, @NotNull String name) throws Exception {
-
-        YApiFacadeService facadeService = ApplicationManager.getApplication().getService(YApiFacadeServiceImpl.class);
-
-        // 检查 catId (菜单是否存在)
-        List<YApiCat> catMenu = facadeService.getCatMenu(settings.getUrl(), settings.getProjectId(), token);
-
-        Optional<YApiCat> catOptional = catMenu.stream()
-                .filter(yApiCat -> yApiCat.getName().equals(name))
-                .findAny();
-
-        if (catOptional.isPresent()) {
-            return catOptional.get();
-        }
-        YApiCat cat = new YApiCat();
-        cat.setYapiUrl(settings.getUrl());
-        cat.setProjectId(settings.getProjectId());
-        cat.setName(name);
-        cat.setToken(token);
-
-        return facadeService.addCat(cat);
-
-    }
-
 }

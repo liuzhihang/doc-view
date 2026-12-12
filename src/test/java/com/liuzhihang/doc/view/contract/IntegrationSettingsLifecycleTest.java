@@ -4,6 +4,7 @@ import com.intellij.openapi.options.ConfigurationException;
 import com.intellij.testFramework.EdtTestUtil;
 import com.intellij.testFramework.fixtures.LightJavaCodeInsightFixtureTestCase;
 import com.intellij.ui.components.JBTextField;
+import com.liuzhihang.doc.view.DocViewBundle;
 import com.liuzhihang.doc.view.config.ShowDocSettings;
 import com.liuzhihang.doc.view.config.YApiSettings;
 import com.liuzhihang.doc.view.config.YApiSettingsConfigurable;
@@ -12,9 +13,12 @@ import com.liuzhihang.doc.view.ui.ShowDocSettingForm;
 import com.liuzhihang.doc.view.ui.YApiSettingForm;
 import com.liuzhihang.doc.view.ui.YuQueSettingForm;
 
+import javax.swing.JLabel;
 import java.lang.reflect.Field;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Locale;
+import java.util.ResourceBundle;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -244,6 +248,19 @@ public final class IntegrationSettingsLifecycleTest extends LightJavaCodeInsight
         assertYApiRejectedAtomically("9223372036854775808");
     }
 
+    public void testYApiProjectIdErrorExplainsOptionalPositiveRangeInBothLanguages() {
+        ResourceBundle.Control properties = ResourceBundle.Control.getNoFallbackControl(
+                ResourceBundle.Control.FORMAT_PROPERTIES);
+        String english = ResourceBundle.getBundle("messages.DocViewBundle", Locale.ENGLISH, properties)
+                .getString("notify.yapi.project.id").toLowerCase(Locale.ROOT);
+        String chinese = ResourceBundle.getBundle("messages.DocViewBundle", Locale.SIMPLIFIED_CHINESE, properties)
+                .getString("notify.yapi.project.id");
+        assertTrue(english, english.contains("blank") && english.contains("positive integer"));
+        assertTrue(chinese, chinese.contains("留空") && chinese.contains("正整数"));
+        assertTrue(english, english.contains(Long.toString(Long.MAX_VALUE)));
+        assertTrue(chinese, chinese.contains(Long.toString(Long.MAX_VALUE)));
+    }
+
     public void testYApiDescriptorIdMatchesConfigurableId() throws Exception {
         String descriptor = Files.readString(Path.of("src/main/resources/META-INF/plugin.xml"));
         Matcher matcher = Pattern.compile("instance=\"com\\.liuzhihang\\.doc\\.view\\.config\\.YApiSettingsConfigurable\"\\s+id=\"([^\"]+)\"")
@@ -263,14 +280,18 @@ public final class IntegrationSettingsLifecycleTest extends LightJavaCodeInsight
             form.reset();
             setText(form, "urlTextField", " https://draft.yapi.test/// ");
             setText(form, "projectIdTextField", projectId);
-            boolean rejected = false;
+            JBTextField input = field(form, "projectIdTextField", JBTextField.class);
             try {
                 form.apply();
+                fail("Invalid YApi project ID should reject Apply: " + projectId);
             } catch (ConfigurationException expected) {
-                rejected = true;
+                assertEquals(DocViewBundle.message("notify.yapi.project.id"), expected.getMessage());
+                assertEquals(projectId, input.getSelectedText());
             }
 
-            assertTrue("Invalid YApi project ID should reject Apply: " + projectId, rejected);
+            assertSame(input, field(form, "projectIdLabel", JLabel.class).getLabelFor());
+            assertTrue(form.isModified());
+            assertEquals(" https://draft.yapi.test/// ", text(form, "urlTextField"));
             assertEquals("https://saved.yapi.test", yApiSettings.getUrl());
             assertEquals(Long.valueOf(17L), yApiSettings.getProjectId());
             assertEquals(projectId, text(form, "projectIdTextField"));

@@ -215,6 +215,22 @@ public final class PlatformUploadTransportTest extends LightPlatformTestCase {
         assertEquals("APIs", JsonParser.parseString(request.get().body()).getAsJsonObject().get("name").getAsString());
     }
 
+    public void testShowDocRejectionDoesNotRequireSuccessData() throws Exception {
+        var input = new ShowDocUpdateRequest();
+        input.setShowDocUrl(base);
+        for (String detail : new String[]{"[]", "\"ignored\""}) {
+            response = "{\"error_code\":101,\"error_message\":\"" + SENTINEL + "\",\"data\":" + detail + "}";
+            try {
+                new ShowDocFacadeServiceImpl().updateByApi(input);
+                fail("A rejected write must not succeed");
+            } catch (Exception error) {
+                assertTrue(error instanceof com.liuzhihang.doc.view.integration.UploadRejectedException);
+                assertFalse(error.getMessage().contains(SENTINEL));
+                assertNull(error.getCause());
+            }
+        }
+    }
+
     public void testShowDocRequiresSuccessAndLinkData() throws Exception {
         var facade = new ShowDocFacadeServiceImpl();
         var input = new ShowDocUpdateRequest();

@@ -65,7 +65,7 @@
 
 ## 6. 打包与发布
 
-- 确定尚未使用的新版本号，并将本次 `Unreleased` 内容整理到对应版本条目；不要覆盖已有 tag 或以旧版本身份发布新功能。`build.gradle` 使用 `changelog.getLatest()` 生成更新说明，仅编辑 `Unreleased` 不会替换已发布版本的说明。
+- 确定尚未使用的新版本号，并将本次 `Unreleased` 内容整理到对应版本条目；不要覆盖已有 tag 或以旧版本身份发布新功能。`-SNAPSHOT` 开发包使用 `Unreleased` 生成更新说明。正式包使用 `changelog.getLatest()`，发布前必须把更新整理到对应版本条目。
 - 检查 `build/distributions` zip 中 descriptor 版本、since/until build 和 bundled dependencies。
 - 确认测试框架/JUnit 等 test-only 依赖未打入插件包。
 - 从最终 ZIP 读回 `plugin.xml` 的版本、description 和 change-notes，确认包含本次正式版本的文案；核对欢迎页版本摘要，不能把开发期的“未发布”内容原样冒充已发布记录。检查说明不夸大能力或兼容范围。

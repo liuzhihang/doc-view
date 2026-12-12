@@ -56,13 +56,6 @@ public class DocView {
      */
     private String name;
 
-    /** 仅在整类文档重名时保留业务标题，预览无需推测导出后缀。 */
-    private String originalName;
-
-    public String getDisplayName() {
-        return originalName == null ? name : originalName;
-    }
-
     /**
      * 文档描述
      */

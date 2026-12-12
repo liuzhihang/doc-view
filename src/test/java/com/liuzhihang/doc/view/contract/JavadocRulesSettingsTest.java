@@ -9,6 +9,30 @@ import javax.swing.*;
 import java.awt.*;
 
 public final class JavadocRulesSettingsTest extends LightJavaCodeInsightFixtureTestCase {
+    public void testApplyNormalizesEquivalentTitleLimitsAndClearsModifiedState() throws Exception {
+        Settings settings = Settings.getInstance(getProject());
+        settings.loadState(new Settings());
+        GenerationRulesConfigurable configurable = new GenerationRulesConfigurable(getProject());
+        try {
+            JComponent root = configurable.createComponent();
+            configurable.reset();
+            JTextField limit = (JTextField) find(root, "commentTitleMaxLengthField");
+            for (String draft : new String[]{"040", "+40"}) {
+                limit.setText(draft);
+                configurable.apply();
+                assertEquals(40, settings.getCommentTitleMaxLength());
+                assertEquals("40", limit.getText());
+                assertFalse(configurable.isModified());
+                configurable.apply();
+                assertEquals("40", limit.getText());
+                assertFalse(configurable.isModified());
+            }
+        } finally {
+            configurable.disposeUIResources();
+            settings.loadState(new Settings());
+        }
+    }
+
     public void testApplyResetCancelPersistenceAndInvalidInputAreAtomic() throws Exception {
         Settings settings = Settings.getInstance(getProject());
         settings.loadState(new Settings());
@@ -41,7 +65,15 @@ public final class JavadocRulesSettingsTest extends LightJavaCodeInsightFixtureT
             for (String invalid : new String[]{"0", "201", "abc", "1.5", ""}) {
                 limit.setText(invalid); first.setSelected(true);
                 try { configurable.apply(); fail("Invalid limit must reject apply: " + invalid); }
-                catch (ConfigurationException expected) { assertTrue(expected.getMessage().contains("200")); }
+                catch (ConfigurationException expected) {
+                    assertTrue(expected.getMessage().contains("200"));
+                    assertEquals(40, settings.getCommentTitleMaxLength());
+                    assertFalse(settings.isNameCommentFirstLine());
+                    assertEquals(invalid, limit.getText());
+                    assertTrue(first.isSelected());
+                    assertTrue(configurable.isModified());
+                    if (!invalid.isEmpty()) assertEquals(invalid, limit.getSelectedText());
+                }
                 configurable.reset();
                 assertEquals("40", limit.getText());
                 assertFalse(first.isSelected());

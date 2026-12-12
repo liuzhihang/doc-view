@@ -5,6 +5,7 @@ import com.intellij.openapi.options.Configurable;
 import com.intellij.openapi.options.SearchableConfigurable;
 import com.intellij.openapi.project.Project;
 import com.liuzhihang.doc.view.DocViewBundle;
+import com.liuzhihang.doc.view.enums.FrameworkEnum;
 import com.liuzhihang.doc.view.ui.TemplateSettingForm;
 import org.jetbrains.annotations.Nls;
 import org.jetbrains.annotations.NotNull;
@@ -63,6 +64,12 @@ public class TemplateConfigurable implements SearchableConfigurable, Configurabl
         return () -> {
             if (form == templateSettingForm && !form.isDisposed()) form.selectWorkspace(output);
         };
+    }
+
+    public void selectTemplateError(FrameworkEnum framework, int line, int column) {
+        if (templateSettingForm != null && !templateSettingForm.isDisposed()) {
+            templateSettingForm.selectTemplateError(framework, line, column);
+        }
     }
 
     @Override
