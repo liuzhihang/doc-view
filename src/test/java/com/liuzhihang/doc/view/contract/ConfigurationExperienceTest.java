@@ -217,6 +217,10 @@ public final class ConfigurationExperienceTest extends LightJavaCodeInsightFixtu
                 && entry.configurableId().equals("liuzhihang.api.doc.TemplateConfigurable")));
         assertTrue(entries.stream().anyMatch(entry -> entry.option().equals("导出")
                 && entry.configurableId().equals("liuzhihang.api.doc.TemplateConfigurable")));
+        for (String term : List.of("固定前缀", "逐级前缀", "分表", "fixed prefix", "per-level prefix", "separate tables")) {
+            assertTrue(term, entries.stream().anyMatch(entry -> entry.option().equals(term)
+                    && entry.configurableId().equals("liuzhihang.api.doc.TemplateConfigurable")));
+        }
         assertTrue(entries.stream().anyMatch(entry -> entry.option().equals("platform integrations")
                 && entry.configurableId().equals("liuzhihang.api.doc.IntegrationSettingsConfigurable")));
     }

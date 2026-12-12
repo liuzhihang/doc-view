@@ -131,7 +131,7 @@ public class UserServiceImpl implements UserService {
 
 参数表内的 Tab / Shift+Tab 用于切换单元格；Ctrl+Tab / Ctrl+Shift+Tab 先结束当前有效编辑，再移到弹窗内的按钮区域。按钮可用 Tab / Shift+Tab 切换、Space 激活。单元格不能结束编辑时，焦点留在该单元格；关闭弹窗会移除这些局部快捷键。
 
-复制结果使用字段表格格式。设置中的“独立实体”开启时，嵌套对象拆为后续表格；关闭时按缩进展示在同一张表格中。此操作不使用 Spring 或 Dubbo 的整篇 API 模板。字段尚未加载或实体没有可复制字段时，按钮不可用；关闭弹窗或取消后台任务后，未完成的复制不会覆盖剪贴板。
+复制结果使用字段表格格式。开启“每个嵌套对象单独分表”后，嵌套对象拆为后续表格，关闭时按缩进展示在同一张表格中。此操作不使用 Spring 或 Dubbo 的整篇 API 模板。字段尚未加载或实体没有可复制字段时，按钮不可用。关闭弹窗或取消后台任务后，未完成的复制不会覆盖剪贴板。
 
 ## 预览、编辑器文件、导出有什么区别
 
@@ -159,7 +159,9 @@ Settings 和 Clear Cache 收纳在工具窗口原生 **…** 菜单；HTTP 支�
 
 工具栏的 **Export** 菜单包含 **Export All APIs as Markdown / 导出全部接口为 Markdown**（选择输出目录，导出项目目录中的全部接口）和 **Generate or Update Project Docs**（生成或更新项目文档）。工具栏、右键菜单和弹出框中的同类操作使用 IDEA 图标，悬浮提示与菜单名称说明操作。
 
-项目文档入口为 **Generate or Update Project Docs / 生成或更新项目文档**，并在同一菜单加入 **Open Project Docs / 打开项目文档目录**、**Search Project Docs / 搜索项目文档**。操作及状态说明见[项目文档库](mcp.md)。
+项目文档尚未生成时，点目录状态行的 **生成**。生成后，同一位置会出现 **Search docs / 搜索文档**。搜索只读取本项目已经生成的文档，搜索期间收起目录工具栏，按 **Esc** 回到原来的接口目录。
+
+**Export** 菜单也提供 **Generate or Update Project Docs / 生成或更新项目文档**、**Open Project Docs / 打开项目文档目录** 和 **Search Project Docs / 搜索项目文档**。操作及状态说明见[项目文档库](mcp.md)。
 
 ### 各操作的输出
 

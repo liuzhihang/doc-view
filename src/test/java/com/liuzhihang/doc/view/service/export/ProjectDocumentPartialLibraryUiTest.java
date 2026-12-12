@@ -146,7 +146,7 @@ public final class ProjectDocumentPartialLibraryUiTest extends LightJavaCodeInsi
                 });
 
         generateWithAction();
-        await(() -> statusText().contains(DocViewBundle.message("project.library.status.current")),
+        await(() -> statusText().contains(DocViewBundle.message("project.library.search.freshness.current")),
                 "the first complete export to become current");
 
         Path jsonIndex = documentRoot.resolve("index.json");
@@ -233,7 +233,16 @@ public final class ProjectDocumentPartialLibraryUiTest extends LightJavaCodeInsi
 
         searchAndOpen(repairedApi);
         String openedMessage = DocViewBundle.message("project.library.opened", repairedApi.markdown().path());
-        await(() -> statusText().contains(openedMessage), "the repaired Markdown page to open from the library");
+        String summary = DocViewBundle.message("project.library.opened.short");
+        await(() -> statusText().contains(summary), "the repaired Markdown page to open from the library");
+        EdtTestUtil.runInEdtAndWait(() -> {
+            JLabel status = findComponent(panel, JLabel.class,
+                    label -> label.getText() != null && label.getText().startsWith(summary));
+            assertNotNull(status);
+            assertFalse(status.getText().contains(repairedApi.markdown().path()));
+            assertTrue(status.getToolTipText().contains(openedMessage));
+            assertEquals(status.getToolTipText(), status.getAccessibleContext().getAccessibleDescription());
+        });
         assertTrue("The retry must open the verified on-disk Markdown file",
                 Arrays.stream(com.intellij.openapi.fileEditor.FileEditorManager.getInstance(getProject()).getOpenFiles())
                         .anyMatch(file -> file.getPath().equals(documentRoot.resolve(repairedApi.markdown().path()).toString())));
@@ -242,7 +251,7 @@ public final class ProjectDocumentPartialLibraryUiTest extends LightJavaCodeInsi
     private void generateWithAction() throws Exception {
         EdtTestUtil.runInEdtAndWait(() -> ProjectDocumentExportAction.generateProject(getProject()));
         await(() -> Files.isRegularFile(documentRoot.resolve("index.json"))
-                        && statusText().contains(DocViewBundle.message("project.library.status.current")),
+                        && statusText().contains(DocViewBundle.message("project.library.search.freshness.current")),
                 "the explicit project-export action to finish");
     }
 

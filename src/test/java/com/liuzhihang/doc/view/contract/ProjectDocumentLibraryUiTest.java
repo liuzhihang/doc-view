@@ -80,8 +80,13 @@ public final class ProjectDocumentLibraryUiTest extends LightPlatformTestCase {
                 "project.library.open.failed",
                 "project.library.open.markdown",
                 "project.library.search.query",
+                "project.library.search.short",
+                "project.library.search.filter",
+                "project.library.search.all",
+                "project.library.search.interface",
                 "project.library.search.placeholder",
                 "project.library.search.results",
+                "project.library.opened.short",
                 "project.library.back.catalog")) {
             assertTrue("English bundle is missing " + key, english.containsKey(key));
             assertTrue("Chinese bundle is missing " + key, chinese.containsKey(key));

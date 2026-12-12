@@ -1,6 +1,14 @@
 package com.liuzhihang.doc.view.ui.window;
 
 import com.intellij.openapi.Disposable;
+import com.intellij.openapi.actionSystem.ActionPlaces;
+import com.intellij.openapi.actionSystem.ActionUiKind;
+import com.intellij.openapi.actionSystem.AnActionEvent;
+import com.intellij.openapi.actionSystem.CommonDataKeys;
+import com.intellij.openapi.actionSystem.DataContext;
+import com.intellij.openapi.actionSystem.DataSink;
+import com.intellij.openapi.actionSystem.KeyboardShortcut;
+import com.intellij.openapi.actionSystem.ex.ActionUtil;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.progress.EmptyProgressIndicator;
 import com.intellij.openapi.progress.ProgressIndicator;
@@ -11,9 +19,11 @@ import com.intellij.ui.SearchTextField;
 import com.intellij.ui.SimpleColoredComponent;
 import com.intellij.ui.SimpleTextAttributes;
 import com.intellij.ui.components.JBTextField;
+import com.intellij.util.ui.JBUI;
 import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.testFramework.fixtures.LightJavaCodeInsightFixtureTestCase;
 import com.liuzhihang.doc.view.DocViewBundle;
+import com.liuzhihang.doc.view.data.DocViewDataKeys;
 import com.liuzhihang.doc.view.service.document.ProjectDocumentData.ApiData;
 import com.liuzhihang.doc.view.service.document.ProjectDocumentData.EntryData;
 import com.liuzhihang.doc.view.service.document.ProjectDocumentData.ExamplesData;
@@ -24,19 +34,24 @@ import com.liuzhihang.doc.view.service.document.ProjectDocumentData.SourceData;
 import com.liuzhihang.doc.view.service.document.DocumentStoreLocks;
 import com.liuzhihang.doc.view.service.document.ProjectDocumentFormat;
 import com.liuzhihang.doc.view.service.document.ProjectDocumentIndexService;
+import com.liuzhihang.doc.view.service.document.ProjectDocumentIndexStatus;
 import com.liuzhihang.doc.view.service.export.ProjectDocumentIdentity;
 
 import javax.swing.JButton;
+import javax.swing.JComboBox;
 import javax.swing.Action;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JList;
 import javax.swing.JTree;
+import javax.swing.JViewport;
 import javax.swing.JPanel;
 import javax.swing.KeyStroke;
 import javax.swing.JTextField;
 import java.awt.Component;
 import java.awt.Container;
+import java.awt.Dimension;
+import java.awt.Point;
 import java.awt.EventQueue;
 import java.awt.DefaultKeyboardFocusManager;
 import java.awt.KeyboardFocusManager;
@@ -50,7 +65,9 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
@@ -118,6 +135,59 @@ public final class ProjectDocumentLibraryUiStateTest extends LightJavaCodeInsigh
         }
     }
 
+    public void testStatusRowSwapsGenerateForSearchAndHidesTheLiveCatalogContext() throws Exception {
+        awaitStatus(DocViewBundle.message("project.library.status.not.generated"));
+        String searchName = DocViewBundle.message("action.liuzhihang.doc.tool.window.toolbar.action.project.search.text");
+        JButton generate = findButton(DocViewBundle.message("project.library.generate.short"));
+        JButton search = findComponent(panel, JButton.class,
+                button -> searchName.equals(button.getAccessibleContext().getAccessibleName()));
+        assertTrue(generate.isVisible());
+        assertNotNull("Search project docs should be reachable directly from the status strip", search);
+        assertFalse(search.isVisible());
+
+        IndexFixture fixture = writeStore("visible result");
+        indexService.installCommittedIndex(fixture.index(), indexService.captureInputEpoch());
+        awaitStatus(DocViewBundle.message("project.library.search.freshness.current"));
+        byte[] original = Files.readAllBytes(documentRoot.resolve("index.json"));
+        EdtTestUtil.runInEdtAndWait(() -> {
+            assertFalse(generate.isVisible());
+            assertTrue(search.isVisible());
+            assertSame(generate.getParent(), search.getParent());
+            assertEquals(searchName, search.getToolTipText());
+            assertNotNull(search.getIcon());
+            var catalog = panelData();
+            JComponent toolbar = (JComponent) catalog.get(DocViewDataKeys.WINDOW_TOOLBAR);
+            assertTrue(toolbar.isVisible());
+            assertNotNull(catalog.get(DocViewDataKeys.WINDOW_CATALOG_TREE));
+            search.doClick();
+            assertFalse(search.isVisible());
+            assertFalse(toolbar.isVisible());
+            var searching = panelData();
+            assertSame(getProject(), searching.get(CommonDataKeys.PROJECT));
+            for (var key : List.of(DocViewDataKeys.WINDOW_CATALOG_TREE, DocViewDataKeys.WINDOW_ROOT_NODE,
+                    DocViewDataKeys.WINDOW_TOOLBAR, CommonDataKeys.PSI_ELEMENT, CommonDataKeys.NAVIGATABLE)) {
+                assertFalse("Hidden catalog leaked " + key, searching.containsKey(key));
+            }
+            invokeEscapeAction(queryField());
+            assertTrue(search.isVisible());
+            assertTrue(toolbar.isVisible());
+            assertSame(catalog.get(DocViewDataKeys.WINDOW_CATALOG_TREE), panelData().get(DocViewDataKeys.WINDOW_CATALOG_TREE));
+            search.doClick();
+        });
+        awaitStatus(DocViewBundle.message("project.library.search.ready", 1, 1));
+        assertTrue(java.util.Arrays.equals(original, Files.readAllBytes(documentRoot.resolve("index.json"))));
+    }
+
+    private Map<Object, Object> panelData() {
+        Map<Object, Object> data = new HashMap<>();
+        panel.uiDataSnapshot((DataSink) Proxy.newProxyInstance(DataSink.class.getClassLoader(), new Class<?>[]{DataSink.class},
+                (proxy, method, args) -> {
+                    if (method.getName().equals("set") || method.getName().equals("lazy")) data.put(args[0], args[1]);
+                    return null;
+                }));
+        return data;
+    }
+
     public void testMissingIndexSearchIsReadOnlyAndSearchCanShowNoResults() throws Exception {
         awaitStatus(DocViewBundle.message("project.library.status.not.generated"));
         assertFalse("Constructing the panel and reading status must not create the document store",
@@ -153,7 +223,7 @@ public final class ProjectDocumentLibraryUiStateTest extends LightJavaCodeInsigh
     public void testHighlightsLatestTypedTermsAndExplainsSourceOnlyMatches() throws Exception {
         IndexFixture fixture = writeStore("A <literal> endpoint");
         indexService.installCommittedIndex(fixture.index(), indexService.captureInputEpoch());
-        awaitStatus(DocViewBundle.message("project.library.status.current"));
+        awaitStatus(DocViewBundle.message("project.library.search.freshness.current"));
         EdtTestUtil.runInEdtAndWait(() -> panel.showProjectSearch());
         await(() -> listSize() == 1, "initial page must be visible");
         EdtTestUtil.runInEdtAndWait(() -> {
@@ -189,10 +259,48 @@ public final class ProjectDocumentLibraryUiStateTest extends LightJavaCodeInsigh
         });
     }
 
+    public void testLongPackageNamesDoNotPushTheRouteOrSignatureOutOfView() {
+        var identity = new IdentityData("billing", "com.example.directory.customer.InvoiceController",
+                "getInvoice", List.of("long"), "getInvoice(long)", "canonical");
+        var source = new SourceData("src/InvoiceController.java", 1, "a".repeat(64), "ide-document-text");
+        var file = new FileData("apis/demo.md", "b".repeat(64));
+        var http = new EntryData("a".repeat(64), identity, "Find <invoice>", "", "spring",
+                "GET", "/invoices/{id}", List.of(), source, file, file);
+        var rpc = new EntryData("b".repeat(64), identity, "Find invoice", "", "dubbo",
+                null, null, List.of(), source, file, file);
+        JList<ProjectSearchResultRenderer.Row> list = new JList<>();
+        list.setCellRenderer(new ProjectSearchResultRenderer());
+        for (boolean selected : new boolean[]{false, true}) {
+            list.setListData(ProjectSearchResultRenderer.rows(List.of(http), "get /invoices", new EmptyProgressIndicator())
+                    .toArray(ProjectSearchResultRenderer.Row[]::new));
+            JPanel rendered = (JPanel) render(list, selected);
+            List<String> lines = visibleLines(rendered);
+            assertEquals("Find <invoice>", lines.getFirst());
+            assertEquals("GET /invoices/{id}", lines.get(1));
+            assertTrue(lines.get(2), lines.get(2).startsWith("getInvoice(long)"));
+            assertTrue(lines.get(2).contains("InvoiceController"));
+            assertFalse(lines.get(2).contains("com.example"));
+            assertTrue(highlightFragments(rendered).containsAll(List.of("GET", "/invoices")));
+            assertTrue(rendered.getAccessibleContext().getAccessibleName().contains(identity.qualifiedClass() + "#getInvoice(long)"));
+            assertTrue(rendered.getToolTipText().contains("&lt;invoice&gt;"));
+            list.setListData(ProjectSearchResultRenderer.rows(List.of(rpc), "directory", new EmptyProgressIndicator())
+                    .toArray(ProjectSearchResultRenderer.Row[]::new));
+            JPanel service = (JPanel) render(list, selected);
+            assertEquals("No phantom route row on non-HTTP entries", 2, visibleLines(service).size());
+            assertTrue(visibleLines(service).get(1).startsWith("getInvoice(long)"));
+            assertTrue(highlightFragments(service).contains("directory"));
+        }
+    }
+
+    private static List<String> visibleLines(Container rendered) {
+        return findComponents(rendered, SimpleColoredComponent.class, Component::isVisible)
+                .stream().map(line -> line.getCharSequence(false).toString()).toList();
+    }
+
     public void testLongDescriptionShowsLateLiteralHitAndPreservesItsOriginalSpelling() throws Exception {
         IndexFixture fixture = writeStore("Prefix ".repeat(900) + "Ｆｉｎａｌ <em>needle</em>");
         indexService.installCommittedIndex(fixture.index(), indexService.captureInputEpoch());
-        awaitStatus(DocViewBundle.message("project.library.status.current"));
+        awaitStatus(DocViewBundle.message("project.library.search.freshness.current"));
         EdtTestUtil.runInEdtAndWait(() -> panel.showProjectSearch());
         await(() -> listSize() == 1, "initial page must be visible");
         EdtTestUtil.runInEdtAndWait(() -> {
@@ -240,7 +348,7 @@ public final class ProjectDocumentLibraryUiStateTest extends LightJavaCodeInsigh
     public void testDownFromSearchSelectsResultWithoutOpeningOrRequerying() throws Exception {
         IndexFixture fixture = writeStore("keyboard target");
         indexService.installCommittedIndex(fixture.index(), indexService.captureInputEpoch());
-        awaitStatus(DocViewBundle.message("project.library.status.current"));
+        awaitStatus(DocViewBundle.message("project.library.search.freshness.current"));
         EdtTestUtil.runInEdtAndWait(() -> panel.showProjectSearch());
         await(() -> listSize() == 1, "initial search should complete");
         EdtTestUtil.runInEdtAndWait(() -> {
@@ -249,6 +357,33 @@ public final class ProjectDocumentLibraryUiStateTest extends LightJavaCodeInsigh
             assertEquals(0, list.getSelectedIndex());
             assertEquals(1, list.getModel().getSize());
             assertTrue(findButton(DocViewBundle.message("project.library.open.markdown")).isEnabled());
+        });
+    }
+
+    public void testUpMovesThroughResultsThenYieldsToTheQueryWithoutOpening() throws Exception {
+        IndexFixture fixture = writeStore("vertical navigation", 3);
+        indexService.installCommittedIndex(fixture.index(), indexService.captureInputEpoch());
+        EdtTestUtil.runInEdtAndWait(() -> {
+            panel.showProjectSearch();
+            queryField().setText("vertical");
+        });
+        awaitStatus(DocViewBundle.message("project.library.search.ready", 3, 3));
+        EdtTestUtil.runInEdtAndWait(() -> {
+            JList<?> list = searchList();
+            assertTrue(list.getScrollableTracksViewportWidth());
+            list.setSelectedIndex(1);
+            var shortcut = new KeyboardShortcut(KeyStroke.getKeyStroke(KeyEvent.VK_UP, 0), null);
+            var up = ActionUtil.getActions(list).stream()
+                    .filter(action -> java.util.Arrays.asList(action.getShortcutSet().getShortcuts()).contains(shortcut))
+                    .findFirst().orElseThrow(() -> new AssertionError("Up must be local to the result list in the IDE"));
+            var event = AnActionEvent.createEvent(up, DataContext.EMPTY_CONTEXT, null, ActionPlaces.UNKNOWN,
+                    ActionUiKind.NONE, null);
+            up.actionPerformed(event);
+            assertEquals(0, list.getSelectedIndex());
+            up.actionPerformed(event);
+            assertEquals(0, list.getSelectedIndex());
+            assertEquals("vertical", queryField().getText());
+            assertEquals(3, list.getModel().getSize());
         });
     }
 
@@ -302,7 +437,7 @@ public final class ProjectDocumentLibraryUiStateTest extends LightJavaCodeInsigh
     private void prepareKeyboardSearch() throws Exception {
         IndexFixture fixture = writeStore("keyboard target");
         indexService.installCommittedIndex(fixture.index(), indexService.captureInputEpoch());
-        awaitStatus(DocViewBundle.message("project.library.status.current"));
+        awaitStatus(DocViewBundle.message("project.library.search.freshness.current"));
         EdtTestUtil.runInEdtAndWait(panel::showProjectSearch);
         awaitStatus(DocViewBundle.message("project.library.search.ready", 1, 1));
     }
@@ -384,7 +519,7 @@ public final class ProjectDocumentLibraryUiStateTest extends LightJavaCodeInsigh
     public void testEscapeFromQueryOrResultsReturnsToCatalogAndClearsSearchResults() throws Exception {
         IndexFixture fixture = writeStore("escape navigation fixture");
         indexService.installCommittedIndex(fixture.index(), indexService.captureInputEpoch());
-        awaitStatus(DocViewBundle.message("project.library.status.current"));
+        awaitStatus(DocViewBundle.message("project.library.search.freshness.current"));
         EdtTestUtil.runInEdtAndWait(() -> panel.showProjectSearch());
         await(() -> listSize() == 1, "the API should appear before testing Escape navigation");
 
@@ -408,7 +543,7 @@ public final class ProjectDocumentLibraryUiStateTest extends LightJavaCodeInsigh
     public void testEscapeFromSearchActionsReturnsToCatalogWithoutBindingTheCatalogTree() throws Exception {
         IndexFixture fixture = writeStore("escape action fixture", 21);
         indexService.installCommittedIndex(fixture.index(), indexService.captureInputEpoch());
-        awaitStatus(DocViewBundle.message("project.library.status.current"));
+        awaitStatus(DocViewBundle.message("project.library.search.freshness.current"));
         for (String labelKey : List.of("project.library.back.catalog", "project.library.search.more",
                 "project.library.open.markdown")) {
             EdtTestUtil.runInEdtAndWait(panel::showProjectSearch);
@@ -444,27 +579,53 @@ public final class ProjectDocumentLibraryUiStateTest extends LightJavaCodeInsigh
         return action;
     }
 
+    public void testNarrowStatusFitsCountAndFreshnessAndKeepsCompleteDescription() throws Exception {
+        writeStore("compact status", 45);
+        indexService.clearDerivedCache();
+        String total = DocViewBundle.message("project.library.status.entries", 45);
+        awaitStatus(total);
+        EdtTestUtil.runInEdtAndWait(() -> {
+            assertNarrowStatusFits(total);
+            panel.showProjectSearch();
+        });
+        String matches = DocViewBundle.message("project.library.search.ready", 20, 45);
+        awaitStatus(matches);
+        EdtTestUtil.runInEdtAndWait(() -> assertNarrowStatusFits(matches));
+    }
+
+    private void assertNarrowStatusFits(String count) {
+        JLabel label = findComponent(panel, JLabel.class, l -> l.getText() != null && l.getText().contains(count));
+        assertNotNull(label);
+        Container strip = label.getParent();
+        strip.setSize(JBUI.scale(346), strip.getPreferredSize().height);
+        strip.doLayout();
+        assertTrue(label.getText(), label.getPreferredSize().width <= label.getWidth());
+        assertEquals(count + " · " + DocViewBundle.message("project.library.search.freshness.unknown"), label.getText());
+        assertTrue(label.getToolTipText().contains(DocViewBundle.message("project.library.status.unknown")));
+        assertEquals(label.getToolTipText(), label.getAccessibleContext().getAccessibleDescription());
+    }
+
     public void testIndexCommitEventRefreshesUnknownCurrentAndStalePanelStates() throws Exception {
         IndexFixture fixture = writeStore("state transition fixture");
         indexService.clearDerivedCache();
-        awaitStatus(DocViewBundle.message("project.library.status.unknown"));
+        awaitStatus(DocViewBundle.message("project.library.search.freshness.unknown"));
 
         long capturedEpoch = indexService.captureInputEpoch();
         indexService.installCommittedIndex(fixture.index(), capturedEpoch);
-        awaitStatus(DocViewBundle.message("project.library.status.current"));
+        awaitStatus(DocViewBundle.message("project.library.search.freshness.current"));
 
         indexService.markObservedInputsChanged();
-        awaitStatus(DocViewBundle.message("project.library.status.stale"));
+        awaitStatus(DocViewBundle.message("project.library.search.freshness.stale"));
         EdtTestUtil.runInEdtAndWait(() -> panel.showProjectSearch());
         awaitStatus(DocViewBundle.message("project.library.search.freshness.stale"));
         EdtTestUtil.runInEdtAndWait(() -> panel.showCatalog());
-        awaitStatus(DocViewBundle.message("project.library.status.stale"));
+        awaitStatus(DocViewBundle.message("project.library.search.freshness.stale"));
     }
 
     public void testExternallyChangedMarkdownIsRejectedByTheVisibleOpenAction() throws Exception {
         IndexFixture fixture = writeStore("tamper protection fixture");
         indexService.installCommittedIndex(fixture.index(), indexService.captureInputEpoch());
-        awaitStatus(DocViewBundle.message("project.library.status.current"));
+        awaitStatus(DocViewBundle.message("project.library.search.freshness.current"));
         EdtTestUtil.runInEdtAndWait(() -> panel.showProjectSearch());
         await(() -> listSize() == 1, "the API must be found by the actual project search");
 
@@ -513,7 +674,7 @@ public final class ProjectDocumentLibraryUiStateTest extends LightJavaCodeInsigh
     public void testBusyReadSlotsShowVisibleRetryFeedback() throws Exception {
         IndexFixture fixture = writeStore("busy feedback fixture");
         indexService.installCommittedIndex(fixture.index(), indexService.captureInputEpoch());
-        awaitStatus(DocViewBundle.message("project.library.status.current"));
+        awaitStatus(DocViewBundle.message("project.library.search.freshness.current"));
 
         CountDownLatch readersWaitingOnWriter = new CountDownLatch(4);
         List<CompletableFuture<?>> readers = new ArrayList<>();
@@ -554,7 +715,7 @@ public final class ProjectDocumentLibraryUiStateTest extends LightJavaCodeInsigh
     public void testBackToCatalogCancelsPendingSearchAndLaterSearchCanRecover() throws Exception {
         IndexFixture fixture = writeStore("cancel and retry fixture");
         indexService.installCommittedIndex(fixture.index(), indexService.captureInputEpoch());
-        awaitStatus(DocViewBundle.message("project.library.status.current"));
+        awaitStatus(DocViewBundle.message("project.library.search.freshness.current"));
         byte[] committedIndex = Files.readAllBytes(documentRoot.resolve("index.json"));
 
         DocumentStoreLocks.Lease writer = DocumentStoreLocks.tryAcquireWrite(
@@ -592,7 +753,7 @@ public final class ProjectDocumentLibraryUiStateTest extends LightJavaCodeInsigh
     public void testEditingWhileAnOlderSearchIsBlockedOnlyShowsLatestQuery() throws Exception {
         IndexFixture fixture = writeStore("search replacement");
         indexService.installCommittedIndex(fixture.index(), indexService.captureInputEpoch());
-        awaitStatus(DocViewBundle.message("project.library.status.current"));
+        awaitStatus(DocViewBundle.message("project.library.search.freshness.current"));
         try (DocumentStoreLocks.Lease writer = DocumentStoreLocks.tryAcquireWrite(
                 Path.of(getProject().getBasePath()), new EmptyProgressIndicator(), java.time.Duration.ofSeconds(1))) {
             assertNotNull(writer);
@@ -610,10 +771,261 @@ public final class ProjectDocumentLibraryUiStateTest extends LightJavaCodeInsigh
         assertEquals(1, listSize());
     }
 
+    public void testFilterCombinesWithKeywordsAndKeepsItsScopeAcrossPagesAndBack() throws Exception {
+        List<EntryData> entries = new ArrayList<>();
+        for (int i = 0; i < 21; i++) {
+            entries.add(writeEntry("users", "find" + i, "spring", "GET", "/users"));
+        }
+        entries.add(writeEntry("users", "create", "spring", "POST", "/users"));
+        entries.add(writeEntry("orders", "submit", "feign", "POST", "/orders"));
+        entries.add(writeEntry("users", "lookup", "dubbo", null, null));
+        IndexFixture fixture = writeStore(entries);
+        indexService.installCommittedIndex(fixture.index(), indexService.captureInputEpoch());
+        EdtTestUtil.runInEdtAndWait(panel::showProjectSearch);
+        awaitStatus(DocViewBundle.message("project.library.search.ready", 20, 24));
+        JComboBox<?> filter = findComponent(panel, JComboBox.class, Component::isVisible);
+        assertNotNull("A method or framework filter should be visible in project doc search", filter);
+        EdtTestUtil.runInEdtAndWait(() -> {
+            assertEquals(DocViewBundle.message("project.library.search.filter"), filter.getAccessibleContext().getAccessibleName());
+            assertEquals(filter.getAccessibleContext().getAccessibleName(), filter.getToolTipText());
+            assertEquals(DocViewBundle.message("project.library.search.all"), filter.getSelectedItem().toString());
+            queryField().setText("users");
+            selectFilter(filter, "POST");
+            assertEquals(0, listSize());
+        });
+        awaitStatus(DocViewBundle.message("project.library.search.ready", 1, 1));
+        assertTrue(searchList().getModel().getElementAt(0).toString().contains("POST /users"));
+        EdtTestUtil.runInEdtAndWait(() -> queryField().setText(""));
+        awaitStatus(DocViewBundle.message("project.library.search.ready", 2, 2));
+        EdtTestUtil.runInEdtAndWait(() -> {
+            queryField().setText("users");
+            selectFilter(filter, "GET");
+        });
+        awaitStatus(DocViewBundle.message("project.library.search.ready", 20, 21));
+        EdtTestUtil.runInEdtAndWait(() -> findButton(DocViewBundle.message("project.library.search.more")).doClick());
+        awaitStatus(DocViewBundle.message("project.library.search.ready", 21, 21));
+        EdtTestUtil.runInEdtAndWait(() -> {
+            searchList().setSelectedIndex(20);
+            invokeEscapeAction(filter);
+            assertFalse(filter.isVisible());
+            panel.showProjectSearch();
+        });
+        awaitStatus(DocViewBundle.message("project.library.search.ready", 21, 21));
+        EdtTestUtil.runInEdtAndWait(() -> {
+            assertEquals(20, searchList().getSelectedIndex());
+            assertEquals("GET", filter.getSelectedItem().toString());
+            selectFilter(filter, "GET");
+            assertEquals("Confirming the current filter must retain pagination", 21, searchList().getModel().getSize());
+            assertEquals(20, searchList().getSelectedIndex());
+            selectFilter(filter, "Dubbo");
+            assertEquals("users", queryField().getText());
+            assertEquals(-1, searchList().getSelectedIndex());
+            assertFalse(findButton(DocViewBundle.message("project.library.search.more")).isVisible());
+        });
+        awaitStatus(DocViewBundle.message("project.library.search.ready", 1, 1));
+        assertTrue(searchList().getModel().getElementAt(0).toString().contains("lookup()"));
+        EdtTestUtil.runInEdtAndWait(() -> filter.setSelectedIndex(0));
+        awaitStatus(DocViewBundle.message("project.library.search.ready", 20, 23));
+    }
+
+    private static void selectFilter(JComboBox<?> filter, String label) {
+        for (int i = 0; i < filter.getItemCount(); i++) {
+            if (label.equals(filter.getItemAt(i).toString())) {
+                filter.setSelectedIndex(i);
+                return;
+            }
+        }
+        fail("Missing search filter " + label);
+    }
+
+    public void testReturnToSearchRestoresPagesSelectionAndScrollOnlyAfterRecheckingTheIndex() throws Exception {
+        IndexFixture fixture = writeStore("shared search text", 45);
+        indexService.installCommittedIndex(fixture.index(), indexService.captureInputEpoch());
+        awaitStatus(DocViewBundle.message("project.library.search.freshness.current"));
+        EdtTestUtil.runInEdtAndWait(() -> {
+            panel.showProjectSearch();
+            queryField().setText("shared");
+        });
+        awaitStatus(DocViewBundle.message("project.library.search.ready", 20, 45));
+        EdtTestUtil.runInEdtAndWait(() -> findButton(DocViewBundle.message("project.library.search.more")).doClick());
+        awaitStatus(DocViewBundle.message("project.library.search.ready", 40, 45));
+        Point scroll = new Point();
+        EdtTestUtil.runInEdtAndWait(() -> {
+            JList<?> list = searchList();
+            JViewport view = (JViewport) list.getParent();
+            view.setExtentSize(new Dimension(320, 200));
+            list.setSize(320, list.getPreferredSize().height);
+            list.setSelectedIndex(22);
+            scroll.y = list.getCellBounds(20, 20).y + 3;
+            view.setViewPosition(scroll);
+            assertTrue(scroll.y > 0);
+            assertEquals(scroll, view.getViewPosition());
+            invokeEscapeAction(list);
+            assertEquals(0, listSize());
+        });
+        indexService.markObservedInputsChanged();
+        awaitStatus(DocViewBundle.message("project.library.search.freshness.stale"));
+        EdtTestUtil.runInEdtAndWait(() -> {
+            panel.showProjectSearch();
+            assertEquals("Validation must finish before any row becomes available", 0, listSize());
+            assertFalse(findButton(DocViewBundle.message("project.library.open.markdown")).isEnabled());
+        });
+        await(() -> listSize() > 0, "the validated search must return");
+        EdtTestUtil.runInEdtAndWait(() -> {
+            JList<?> list = searchList();
+            assertEquals("shared", queryField().getText());
+            assertEquals(40, listSize());
+            assertEquals(22, list.getSelectedIndex());
+            assertEquals(scroll, ((JViewport) list.getParent()).getViewPosition());
+            assertTrue(statusText().contains(DocViewBundle.message("project.library.search.freshness.stale")));
+            findButton(DocViewBundle.message("project.library.search.more")).doClick();
+        });
+        awaitStatus(DocViewBundle.message("project.library.search.ready", 45, 45));
+        EdtTestUtil.runInEdtAndWait(() -> {
+            var model = searchList().getModel();
+            assertEquals(45L, java.util.stream.IntStream.range(0, model.getSize())
+                    .mapToObj(i -> ((ProjectSearchResultRenderer.Row) model.getElementAt(i)).entry().apiId())
+                    .distinct().count());
+            assertFalse(findButton(DocViewBundle.message("project.library.search.more")).isVisible());
+            panel.showCatalog();
+        });
+        writeStore("shared replacement", 2);
+        EdtTestUtil.runInEdtAndWait(panel::showProjectSearch);
+        awaitStatus(DocViewBundle.message("project.library.search.ready", 2, 2));
+        assertEquals(-1, searchList().getSelectedIndex());
+        assertTrue(searchList().getModel().getElementAt(0).toString().contains("shared replacement"));
+    }
+
+    public void testNewIndexRefreshesVisibleResultsButSourceEditsOnlyChangeFreshness() throws Exception {
+        prepareKeyboardSearch();
+        EdtTestUtil.runInEdtAndWait(() -> queryField().setText("target"));
+        awaitStatus(DocViewBundle.message("project.library.search.ready", 1, 1));
+        EdtTestUtil.runInEdtAndWait(() -> searchList().setSelectedIndex(0));
+        indexService.markObservedInputsChanged();
+        awaitStatus(DocViewBundle.message("project.library.search.freshness.stale"));
+        assertEquals(0, searchList().getSelectedIndex());
+        IndexFixture replacement = writeStore("target updated", 2);
+        indexService.installCommittedIndex(replacement.index(), indexService.captureInputEpoch());
+        await(() -> listSize() == 2, "a published snapshot must replace the visible search without another gesture");
+        assertEquals(-1, searchList().getSelectedIndex());
+        assertEquals("target", queryField().getText());
+        assertFalse(findButton(DocViewBundle.message("project.library.open.markdown")).isEnabled());
+
+        Files.delete(documentRoot.resolve("index.json"));
+        indexService.clearDerivedCache();
+        awaitStatus(DocViewBundle.message("project.library.status.not.generated"));
+        assertEquals("A missing index must not leave actionable results", 0, listSize());
+        assertTrue(findButton(DocViewBundle.message("project.library.generate.short")).isVisible());
+        assertFalse(Files.exists(documentRoot.resolve("index.json")));
+    }
+
+    public void testBrokenIndexClearsOldFreshnessAndRepairReloadsTheCurrentQuery() throws Exception {
+        prepareKeyboardSearch();
+        EdtTestUtil.runInEdtAndWait(() -> queryField().setText("target"));
+        awaitStatus(DocViewBundle.message("project.library.search.ready", 1, 1));
+        Files.writeString(documentRoot.resolve("index.json"), "{broken");
+        EdtTestUtil.runInEdtAndWait(() -> {
+            searchList().setSelectedIndex(0);
+            findButton(DocViewBundle.message("project.library.open.markdown")).doClick();
+        });
+        awaitStatus(DocViewBundle.message("project.library.status.invalid"));
+        assertEquals(0, listSize());
+        assertFalse("An invalid index cannot still be marked current",
+                statusText().contains(DocViewBundle.message("project.library.search.freshness.current")));
+        IndexFixture repaired = writeStore("target repaired", 2);
+        indexService.installCommittedIndex(repaired.index(), indexService.captureInputEpoch());
+        awaitStatus(DocViewBundle.message("project.library.search.ready", 2, 2));
+        assertEquals("target", queryField().getText());
+        assertEquals(-1, searchList().getSelectedIndex());
+    }
+
+    public void testDirectoryOpenDuringSearchSurvivesIndexReplacement() throws Exception {
+        openIndexDuringStatusRefresh(false);
+        awaitStatus(DocViewBundle.message("project.library.search.ready", 3, 3));
+        assertEquals(-1, searchList().getSelectedIndex());
+        assertEquals("Refreshing the list must not cancel an explicit index open",
+                List.of(documentRoot.resolve("index.md")), openProjectDocuments());
+    }
+
+    public void testEscapeCancelsExplicitIndexOpenAndStillReceivesTheDeferredStatus() throws Exception {
+        openIndexDuringStatusRefresh(true);
+        awaitStatus(DocViewBundle.message("project.library.status.entries", 3));
+        assertEquals(0, listSize());
+        EdtTestUtil.runInEdtAndWait(panel::showProjectSearch);
+        awaitStatus(DocViewBundle.message("project.library.search.ready", 3, 3));
+        assertEquals(-1, searchList().getSelectedIndex());
+        assertTrue("A cancelled index open must not take focus or open any document", openProjectDocuments().isEmpty());
+    }
+
+    private void openIndexDuringStatusRefresh(boolean cancel) throws Exception {
+        prepareKeyboardSearch();
+        writeStore("replacement snapshot", 3);
+        ProjectDocumentIndexStatus status = ApplicationManager.getApplication().executeOnPooledThread(
+                () -> indexService.status(new EmptyProgressIndicator())).get(5, TimeUnit.SECONDS);
+        var deliverStatus = DocViewWindowPanel.class.getDeclaredMethod("applyDocumentStatus", ProjectDocumentIndexStatus.class);
+        deliverStatus.setAccessible(true);
+        EdtTestUtil.runInEdtAndWait(() -> {
+            searchList().setSelectedIndex(0);
+            panel.openProjectDocs();
+            // Deliver a background status notification before the pending open can finish on the EDT.
+            deliverStatus.invoke(panel, status);
+            if (cancel) invokeEscapeAction(searchList());
+        });
+    }
+
+    private List<Path> openProjectDocuments() {
+        return java.util.Arrays.stream(com.intellij.openapi.fileEditor.FileEditorManager.getInstance(getProject())
+                        .getOpenFiles())
+                .filter(file -> file.isInLocalFileSystem() && file.toNioPath().startsWith(documentRoot))
+                .map(file -> file.toNioPath()).toList();
+    }
+
+    public void testSingleDamagedFileStillAllowsSearchingTheRemainingDocuments() throws Exception {
+        IndexFixture fixture = writeStore("file damage", 2);
+        indexService.installCommittedIndex(fixture.index(), indexService.captureInputEpoch());
+        awaitStatus(DocViewBundle.message("project.library.search.freshness.current"));
+        Files.writeString(fixture.markdownPath(), "user edit");
+        EdtTestUtil.runInEdtAndWait(panel::showProjectSearch);
+        awaitStatus(DocViewBundle.message("project.library.search.ready", 2, 2));
+        EdtTestUtil.runInEdtAndWait(() -> {
+            searchList().setSelectedIndex(0);
+            findButton(DocViewBundle.message("project.library.open.markdown")).doClick();
+        });
+        awaitStatus(DocViewBundle.message("project.library.status.inconsistent"));
+        EdtTestUtil.runInEdtAndWait(panel::showCatalog);
+        awaitStatus(DocViewBundle.message("project.library.status.inconsistent"));
+        EdtTestUtil.runInEdtAndWait(() -> {
+            JButton search = findButton(DocViewBundle.message("project.library.search.short"));
+            assertTrue("A single verified file failure must leave the valid index searchable", search.isVisible());
+            search.doClick();
+            queryField().setText("find1");
+        });
+        awaitStatus(DocViewBundle.message("project.library.search.ready", 1, 1));
+        assertTrue(statusText().contains(DocViewBundle.message("project.library.status.inconsistent")));
+        assertTrue(searchList().getModel().getElementAt(0).toString().contains("find1()"));
+    }
+
+    public void testOpeningAnExternallyReplacedSnapshotReloadsWithoutOpeningTheNewFile() throws Exception {
+        prepareKeyboardSearch();
+        writeStore("new disk snapshot", 3);
+        EdtTestUtil.runInEdtAndWait(() -> {
+            searchList().setSelectedIndex(0);
+            findButton(DocViewBundle.message("project.library.open.markdown")).doClick();
+        });
+        await(() -> listSize() == 3, "a refused stale open should refresh the first page");
+        EdtTestUtil.runInEdtAndWait(() -> {
+            assertEquals(-1, searchList().getSelectedIndex());
+            assertFalse(findButton(DocViewBundle.message("project.library.open.markdown")).isEnabled());
+            for (var file : com.intellij.openapi.fileEditor.FileEditorManager.getInstance(getProject()).getOpenFiles()) {
+                assertFalse(file.isInLocalFileSystem() && file.toNioPath().startsWith(documentRoot));
+            }
+        });
+    }
+
     public void testPagingAppendsRowsThenReloadsFirstPageWhenSnapshotChanges() throws Exception {
         IndexFixture fixture = writeStore("paging fixture", 41);
         indexService.installCommittedIndex(fixture.index(), indexService.captureInputEpoch());
-        awaitStatus(DocViewBundle.message("project.library.status.current"));
+        awaitStatus(DocViewBundle.message("project.library.search.freshness.current"));
         EdtTestUtil.runInEdtAndWait(() -> panel.showProjectSearch());
         awaitStatus(DocViewBundle.message("project.library.search.ready", 20, 41));
         EdtTestUtil.runInEdtAndWait(() -> {
@@ -771,8 +1183,12 @@ public final class ProjectDocumentLibraryUiStateTest extends LightJavaCodeInsigh
     private IndexFixture writeStore(String description, int entryCount) throws Exception {
         List<EntryData> entries = new ArrayList<>();
         for (int i = 0; i < entryCount; i++) {
-            entries.add(writeEntry(description, i == 0 ? "find" : "find" + i));
+            entries.add(writeEntry(description, i == 0 ? "find" : "find" + i, "spring", "GET", "/library"));
         }
+        return writeStore(entries);
+    }
+
+    private IndexFixture writeStore(List<EntryData> entries) throws Exception {
         entries.sort(Comparator.comparing(entry -> entry.identity().canonicalForm()));
         byte[] indexMarkdown = "# Project API documents\n".getBytes(StandardCharsets.UTF_8);
         IndexData unsigned = new IndexData("0".repeat(64), "2026-10-24T00:00:00Z", "test", "1".repeat(64), false,
@@ -786,7 +1202,7 @@ public final class ProjectDocumentLibraryUiStateTest extends LightJavaCodeInsigh
         return new IndexFixture(index, documentRoot.resolve(relativeMarkdownPath), relativeMarkdownPath);
     }
 
-    private EntryData writeEntry(String description, String methodName) throws Exception {
+    private EntryData writeEntry(String description, String methodName, String framework, String method, String path) throws Exception {
         ProjectDocumentIdentity identity = ProjectDocumentIdentity.of("ui-test",
                 "src/main/java/example/LibraryApi.java", "example.LibraryApi", methodName, List.of());
         IdentityData identityData = new IdentityData(identity.moduleName(), identity.qualifiedClassName(),
@@ -794,8 +1210,8 @@ public final class ProjectDocumentLibraryUiStateTest extends LightJavaCodeInsigh
         SourceData source = new SourceData(identity.sourcePath(), 1,
                 ProjectDocumentFormat.sha256("fictional source".getBytes(StandardCharsets.UTF_8)),
                 "ide-document-text");
-        ApiData api = new ApiData(identity.sha256(), identityData, "Library API", description, "spring", "GET",
-                "/library", List.of("ui-test", "audit-tag"), source, List.of(), List.of(), null, null,
+        ApiData api = new ApiData(identity.sha256(), identityData, "Library API", description, framework, method,
+                path, List.of("ui-test", "audit-tag"), source, List.of(), List.of(), null, null,
                 new ExamplesData(null, null), "");
         byte[] apiBytes = ProjectDocumentFormat.writeApi(api);
         String relativeMarkdownPath = "apis/" + identity.pageFileName();
@@ -805,8 +1221,8 @@ public final class ProjectDocumentLibraryUiStateTest extends LightJavaCodeInsigh
         Files.createDirectories(markdownPath.getParent());
         Files.write(markdownPath, markdownBytes);
         Files.write(documentRoot.resolve(relativeDetailPath), apiBytes);
-        return new EntryData(identity.sha256(), identityData, "Library API", description, "spring", "GET",
-                "/library", List.of("ui-test", "audit-tag"), source,
+        return new EntryData(identity.sha256(), identityData, "Library API", description, framework, method,
+                path, List.of("ui-test", "audit-tag"), source,
                 new FileData(relativeMarkdownPath, ProjectDocumentFormat.sha256(markdownBytes)),
                 new FileData(relativeDetailPath, ProjectDocumentFormat.sha256(apiBytes)));
     }

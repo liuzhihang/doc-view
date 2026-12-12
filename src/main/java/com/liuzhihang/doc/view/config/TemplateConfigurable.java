@@ -52,6 +52,20 @@ public class TemplateConfigurable implements SearchableConfigurable, Configurabl
     }
 
     @Override
+    public @Nullable Runnable enableSearch(@Nullable String option) {
+        TemplateSettingForm form = templateSettingForm;
+        if (form == null || option == null) return null;
+        String term = option.strip();
+        boolean output = DocViewSearchableOptionContributor.TEMPLATE_OUTPUT_TERMS.stream().anyMatch(term::equalsIgnoreCase);
+        if (!output && DocViewSearchableOptionContributor.TEMPLATE_EDITOR_TERMS.stream().noneMatch(term::equalsIgnoreCase)) {
+            return null;
+        }
+        return () -> {
+            if (form == templateSettingForm && !form.isDisposed()) form.selectWorkspace(output);
+        };
+    }
+
+    @Override
     public boolean isModified() {
         return templateSettingForm != null && templateSettingForm.isModified();
     }

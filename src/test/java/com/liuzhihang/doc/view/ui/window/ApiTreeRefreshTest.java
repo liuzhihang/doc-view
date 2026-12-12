@@ -80,7 +80,8 @@ public final class ApiTreeRefreshTest extends LightJavaCodeInsightFixtureTestCas
 
     public void testEmptyResultHasActionableStatusAndNoDuplicateRoot() throws Exception {
         finish(begin(), new RootNode(), null, false);
-        assertEquals(DocViewBundle.message("catalog.status.empty"), status());
+        assertEquals(DocViewBundle.message("catalog.status.empty"), ((SimpleTree) field("catalogTree")).getEmptyText().getText());
+        assertEquals("Do not duplicate tree guidance over the document status", "", status());
         assertFalse(((SimpleTree) field("catalogTree")).isRootVisible());
         assertEquals(0, showCalls.get());
     }

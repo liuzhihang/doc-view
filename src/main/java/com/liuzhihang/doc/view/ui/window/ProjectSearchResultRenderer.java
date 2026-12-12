@@ -28,12 +28,13 @@ import static com.intellij.ui.SimpleTextAttributes.*;
 /** Computes bounded display fragments off the EDT. Painting only applies the list's current theme. */
 final class ProjectSearchResultRenderer implements ListCellRenderer<ProjectSearchResultRenderer.Row> {
     private static final int SNIPPET = 320;
+    private static final int MAX_LINES = 5;
     private static final SimpleTextAttributes SMALL = new SimpleTextAttributes(STYLE_SMALLER, null);
     private static final SimpleTextAttributes MATCH = new SimpleTextAttributes(STYLE_SEARCH_MATCH | STYLE_BOLD, null);
     private static final SimpleTextAttributes SELECTED_MATCH = new SimpleTextAttributes(STYLE_BOLD | STYLE_UNDERLINE, null);
     private final DefaultListCellRenderer defaults = new DefaultListCellRenderer();
     private final JPanel panel = new JPanel();
-    private final SimpleColoredComponent[] labels = new SimpleColoredComponent[4];
+    private final SimpleColoredComponent[] labels = new SimpleColoredComponent[MAX_LINES];
 
     ProjectSearchResultRenderer() {
         panel.setLayout(new BoxLayout(panel, BoxLayout.Y_AXIS));
@@ -58,7 +59,7 @@ final class ProjectSearchResultRenderer implements ListCellRenderer<ProjectSearc
         defaults.getListCellRendererComponent(list, "", index, selected, focus);
         panel.setBackground(defaults.getBackground());
         panel.setForeground(defaults.getForeground());
-        panel.setBorder(defaults.getBorder());
+        panel.setBorder(JBUI.Borders.compound(defaults.getBorder(), JBUI.Borders.empty(2, 0)));
         panel.getAccessibleContext().setAccessibleName(row.accessibleText());
         panel.setToolTipText(row.tooltip());
         for (int i = 0; i < labels.length; i++) {
@@ -92,23 +93,34 @@ final class ProjectSearchResultRenderer implements ListCellRenderer<ProjectSearc
 
     private static Row prepare(EntryData entry, List<String> terms, ProgressIndicator indicator) {
         Set<String> missing = new LinkedHashSet<>(terms);
-        List<List<Fragment>> lines = new ArrayList<>(4);
+        List<List<Fragment>> lines = new ArrayList<>(MAX_LINES);
         List<Fragment> title = new ArrayList<>();
         field(title, entry.name(), REGULAR_BOLD_ATTRIBUTES, terms, missing);
-        if (entry.httpMethod() != null) title.add(new Fragment("   " + entry.httpMethod(), REGULAR_ATTRIBUTES));
-        if (entry.httpPath() != null) {
-            title.add(new Fragment(" ", REGULAR_ATTRIBUTES));
-            field(title, entry.httpPath(), REGULAR_ATTRIBUTES, terms, missing);
-        }
         lines.add(title);
+
+        List<Fragment> route = new ArrayList<>();
+        if (entry.httpMethod() != null && !entry.httpMethod().isBlank()) {
+            field(route, entry.httpMethod(), REGULAR_BOLD_ATTRIBUTES, terms, missing);
+        }
+        if (entry.httpPath() != null && !entry.httpPath().isBlank()) {
+            if (!route.isEmpty()) route.add(new Fragment(" ", REGULAR_ATTRIBUTES));
+            field(route, entry.httpPath(), REGULAR_ATTRIBUTES, terms, missing);
+        }
+        if (!route.isEmpty()) lines.add(route);
 
         var id = entry.identity();
         List<Fragment> identity = new ArrayList<>();
-        field(identity, id.module(), GRAYED_SMALL_ATTRIBUTES, terms, missing);
-        identity.add(new Fragment("  ·  ", GRAYED_SMALL_ATTRIBUTES));
-        field(identity, id.qualifiedClass(), GRAYED_SMALL_ATTRIBUTES, terms, missing);
-        identity.add(new Fragment("#", GRAYED_SMALL_ATTRIBUTES));
         field(identity, id.fullSignature(), GRAYED_SMALL_ATTRIBUTES, terms, missing);
+        String qualified = id.qualifiedClass();
+        String simple = StringUtil.getShortName(qualified);
+        String normalizedClass = normalize(qualified);
+        String normalizedSimple = normalize(simple);
+        boolean packageMatch = missing.stream().anyMatch(term ->
+                normalizedClass.contains(term) && !normalizedSimple.contains(term));
+        identity.add(new Fragment("  ·  ", GRAYED_SMALL_ATTRIBUTES));
+        field(identity, packageMatch ? qualified : simple, GRAYED_SMALL_ATTRIBUTES, terms, missing);
+        identity.add(new Fragment("  ·  ", GRAYED_SMALL_ATTRIBUTES));
+        field(identity, id.module(), GRAYED_SMALL_ATTRIBUTES, terms, missing);
         lines.add(identity);
         if (!entry.description().isBlank() && !entry.description().equals(entry.name())) {
             List<Fragment> description = new ArrayList<>();
@@ -131,10 +143,9 @@ final class ProjectSearchResultRenderer implements ListCellRenderer<ProjectSearc
         }
         if (!context.isEmpty()) lines.add(context);
 
-        String text = String.join(" · ", lines.stream()
-                .map(line -> String.join("", line.stream().map(Fragment::text).toList())).toList());
-        String fullSignature = id.qualifiedClass() + "#" + id.fullSignature();
-        String accessible = text.contains(fullSignature) ? text : text + " · " + fullSignature;
+        String accessible = String.join(" · ", lines.stream().map(line -> line == identity
+                ? id.module() + " · " + qualified + "#" + id.fullSignature()
+                : String.join("", line.stream().map(Fragment::text).toList())).toList());
         return new Row(entry, lines, accessible, "<html>" + StringUtil.escapeXmlEntities(accessible) + "</html>");
     }
 

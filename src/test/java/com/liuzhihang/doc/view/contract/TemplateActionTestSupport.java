@@ -22,7 +22,8 @@ final class TemplateActionTestSupport {
         return (ActionToolbar) component;
     }
     static AnAction action(Container root, String key) {
-        AnAction found = findAction(toolbar(root, "Spring").getActionGroup(), DocViewBundle.message(key));
+        String framework = "template.preview.dubbo".equals(key) ? "Dubbo" : "Spring";
+        AnAction found = findAction(toolbar(root, framework).getActionGroup(), DocViewBundle.message(key));
         if (found == null) throw new AssertionError("Missing template action: " + key);
         return found;
     }
