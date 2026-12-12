@@ -9,6 +9,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.text.MessageFormat;
+import java.util.List;
 import java.util.Locale;
 import java.util.Properties;
 import java.util.Set;
@@ -30,6 +31,22 @@ public final class PluginLocalizationTest extends TestCase {
             "settings.rules.required.fields",
             "settings.rules.required.parameters",
             "settings.rules.field.name.order");
+
+    public void testWholeCatalogActionsAndBatchPromptStateTheirScopeInBothLanguages() throws Exception {
+        String prefix = "action.liuzhihang.doc.tool.window.toolbar.action.";
+        Properties english = load(BASE_BUNDLE);
+        Properties chinese = load(SIMPLIFIED_CHINESE_BUNDLE);
+        for (String action : List.of("export", "upload")) {
+            assertTrue(english.getProperty(prefix + action + ".text").contains("All APIs"));
+            assertTrue(chinese.getProperty(prefix + action + ".text").contains("全部接口"));
+        }
+        assertTrue(english.getProperty("action.upload.all.platform").contains("All APIs"));
+        assertTrue(chinese.getProperty("action.upload.all.platform").contains("全部接口"));
+        for (Properties bundle : List.of(english, chinese)) {
+            String prompt = bundle.getProperty("upload.confirm.message");
+            assertTrue(prompt.contains("{0}") && prompt.contains("{1}") && prompt.contains("{2}"));
+        }
+    }
 
     public void testEnglishBaseContainsOnlyEnglishUiMessages() throws Exception {
         Properties base = load(BASE_BUNDLE);

@@ -16,6 +16,7 @@ import com.liuzhihang.doc.view.integration.dto.ShowDocUpdateRequest;
 import com.liuzhihang.doc.view.integration.dto.ShowDocUpdateResponse;
 import com.liuzhihang.doc.view.integration.impl.ShowDocFacadeServiceImpl;
 import com.liuzhihang.doc.view.notification.DocViewNotification;
+import com.liuzhihang.doc.view.enums.UploadPlatform;
 import com.liuzhihang.doc.view.service.DocViewUploadService;
 import org.apache.commons.lang3.StringUtils;
 import org.jetbrains.annotations.NotNull;
@@ -29,6 +30,11 @@ import com.liuzhihang.doc.view.utils.DocViewBackgroundTasks;
 @Service
 public final class ShowDocServiceImpl implements DocViewUploadService {
 
+
+    @Override
+    public @NotNull UploadPlatform platform() {
+        return UploadPlatform.SHOW_DOC;
+    }
 
     @Override
     public boolean checkSettings(@NotNull Project project) {

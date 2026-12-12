@@ -53,7 +53,7 @@ public class WindowUploadAction extends AbstractToolbarUploadAction {
                 .createListPopup(new BaseListPopupStep<>(null, DocViewUploadService.UPLOAD_OPTIONS) {
                     @Override
                     public @NotNull String getTextFor(UploadPlatform value) {
-                        return DocViewBundle.message("action.upload.platform", value.getDisplayName());
+                        return DocViewBundle.message("action.upload.all.platform", value.getDisplayName());
                     }
 
                     @Override

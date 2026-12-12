@@ -20,7 +20,6 @@ import com.intellij.psi.PsiModifierList;
 import com.intellij.psi.PsiModifierListOwner;
 import com.intellij.psi.PsiParameter;
 import com.intellij.psi.PsiPrimitiveType;
-import com.intellij.psi.PsiReferenceExpression;
 import com.intellij.psi.PsiType;
 import com.intellij.psi.util.PsiUtil;
 import com.intellij.psi.util.InheritanceUtil;
@@ -65,13 +64,7 @@ public class HttpRequestBuilder {
     private static final Set<String> CANDIDATE_MAPPING_ANNOTATIONS = Set.of(
             "RequestMapping", "GetMapping", "PostMapping", "PutMapping", "DeleteMapping", "PatchMapping");
 
-    private static final Map<String, String> FIXED_MAPPING_METHODS = Map.of(
-            "org.springframework.web.bind.annotation.GetMapping", "GET",
-            "org.springframework.web.bind.annotation.PostMapping", "POST",
-            "org.springframework.web.bind.annotation.PutMapping", "PUT",
-            "org.springframework.web.bind.annotation.DeleteMapping", "DELETE",
-            "org.springframework.web.bind.annotation.PatchMapping", "PATCH");
-    private static final Set<String> MAPPING_ANNOTATIONS;
+    private static final Set<String> MAPPING_ANNOTATIONS = Set.copyOf(SpringConstant.MAPPING_ANNOTATIONS);
     private static final Set<String> SUPPORTED_SCALAR_TYPES = Set.of(
             "java.lang.String",
             "boolean", "byte", "short", "int", "long", "float", "double",
@@ -83,12 +76,6 @@ public class HttpRequestBuilder {
     private static final Pattern HTTP_CLIENT_VARIABLE_PATTERN = Pattern.compile("\\{\\{[^{}\\s]+}}");
     private static final Pattern SAFE_HEADER_NAME = Pattern.compile("[!#$%&'*+.^_`|~0-9A-Za-z-]+");
     private static final int MAX_ANCESTORS = 64;
-
-    static {
-        LinkedHashSet<String> names = new LinkedHashSet<>(FIXED_MAPPING_METHODS.keySet());
-        names.add(REQUEST_MAPPING);
-        MAPPING_ANNOTATIONS = Set.copyOf(names);
-    }
 
     /**
      * A cheap candidate check for action visibility. It examines only the method, its owner,
@@ -164,8 +151,11 @@ public class HttpRequestBuilder {
         String methodPath = singlePath(methodMapping.paths());
         validateStaticPath(classMappingPath);
         validateStaticPath(methodPath);
-        String classPath = joinPath(feignPath, classMappingPath);
-        String path = normalizePath(joinPath(classPath, methodPath));
+        String classPath = SpringPsiUtils.joinPath(feignPath, classMappingPath);
+        String path = SpringPsiUtils.joinPath(classPath, methodPath);
+        if (path.isEmpty()) {
+            path = "/";
+        }
         validateStaticPath(path);
 
         List<String> effectiveConsumes = methodMapping.consumes().isEmpty()
@@ -240,15 +230,7 @@ public class HttpRequestBuilder {
             throw failure(HttpRequestException.UNSUPPORTED_MEDIA_TYPE);
         }
 
-        String annotationName = annotation.getQualifiedName();
-        List<String> methods;
-        String fixedMethod = FIXED_MAPPING_METHODS.get(annotationName);
-        if (fixedMethod != null) {
-            methods = List.of(fixedMethod);
-        } else {
-            methods = enumNames(annotation, "method");
-        }
-        return new MappingInfo(paths, methods, nonBlankValues(consumes));
+        return new MappingInfo(paths, SpringPsiUtils.mappingMethods(annotation), nonBlankValues(consumes));
     }
 
     private static String resolveMethod(List<String> classMethods, List<String> methodMethods)
@@ -256,22 +238,12 @@ public class HttpRequestBuilder {
         if (classMethods.size() > 1 || methodMethods.size() > 1) {
             throw failure(HttpRequestException.UNSUPPORTED_MAPPING);
         }
-        List<String> effectiveMethods = methodMethods.isEmpty() ? classMethods : methodMethods;
-        if (effectiveMethods.size() != 1) {
-            throw failure(HttpRequestException.UNSUPPORTED_MAPPING);
-        }
-        String resolved = effectiveMethods.get(0).toUpperCase(Locale.ROOT);
+        String resolved = SpringPsiUtils.effectiveMethod(classMethods, methodMethods);
         if (!Set.of("GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS", "TRACE").contains(resolved)) {
             throw failure(HttpRequestException.UNSUPPORTED_MAPPING);
         }
-        if (!methodMethods.isEmpty() && !classMethods.isEmpty()) {
-            Set<String> allowed = new HashSet<>();
-            for (String classMethod : classMethods) {
-                allowed.add(classMethod.toUpperCase(Locale.ROOT));
-            }
-            if (!allowed.contains(resolved)) {
-                throw failure(HttpRequestException.UNSUPPORTED_MAPPING);
-            }
+        if (!classMethods.isEmpty() && !classMethods.getFirst().equalsIgnoreCase(resolved)) {
+            throw failure(HttpRequestException.UNSUPPORTED_MAPPING);
         }
         return resolved;
     }
@@ -284,41 +256,6 @@ public class HttpRequestBuilder {
             throw failure(HttpRequestException.UNSUPPORTED_MAPPING);
         }
         return paths.get(0);
-    }
-
-    private static String joinPath(String classPath, String methodPath) {
-        String left = classPath == null ? "" : classPath.trim();
-        String right = methodPath == null ? "" : methodPath.trim();
-        if (left.isEmpty()) {
-            return right;
-        }
-        if (right.isEmpty()) {
-            return left;
-        }
-        return stripTrailingSlashes(left) + "/" + stripLeadingSlashes(right);
-    }
-
-    private static String normalizePath(String path) {
-        if (path == null || path.isBlank()) {
-            return "/";
-        }
-        return "/" + stripLeadingSlashes(path.trim());
-    }
-
-    private static String stripLeadingSlashes(String value) {
-        int index = 0;
-        while (index < value.length() && value.charAt(index) == '/') {
-            index++;
-        }
-        return value.substring(index);
-    }
-
-    private static String stripTrailingSlashes(String value) {
-        int end = value.length();
-        while (end > 0 && value.charAt(end - 1) == '/') {
-            end--;
-        }
-        return value.substring(0, end);
     }
 
     private static void validateStaticPath(String path) throws HttpRequestException {
@@ -922,38 +859,6 @@ public class HttpRequestBuilder {
             }
         }
         return false;
-    }
-
-    private static List<String> enumNames(PsiAnnotation annotation, String attributeName) throws HttpRequestException {
-        PsiAnnotationMemberValue value = annotation.findAttributeValue(attributeName);
-        if (value == null) {
-            return List.of();
-        }
-        List<PsiAnnotationMemberValue> elements = value instanceof PsiArrayInitializerMemberValue array
-                ? List.of(array.getInitializers()) : List.of(value);
-        List<String> names = new ArrayList<>();
-        for (PsiAnnotationMemberValue element : elements) {
-            if (element instanceof PsiReferenceExpression reference) {
-                String name = reference.getReferenceName();
-                if (name != null) {
-                    names.add(name);
-                    continue;
-                }
-            }
-            Object constant = constantValue(element);
-            if (constant instanceof String string) {
-                names.add(string);
-                continue;
-            }
-            String expressionText = element.getText();
-            int separator = expressionText.lastIndexOf('.');
-            if (separator >= 0 && separator + 1 < expressionText.length()) {
-                names.add(expressionText.substring(separator + 1));
-            } else {
-                throw failure(HttpRequestException.UNSUPPORTED_MAPPING);
-            }
-        }
-        return names;
     }
 
     private static List<String> stringValues(PsiAnnotation annotation, String attributeName)

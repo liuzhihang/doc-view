@@ -472,14 +472,27 @@ public final class TemplateConfigurationExperienceTest extends LightJavaCodeInsi
         String dubbo = TemplatePreviewRenderer.render(project,
                 DocViewBundle.message("template.dubbo.init"), FrameworkEnum.DUBBO);
 
-        assertTrue(spring.contains("查询示例用户"));
+        assertTrue(spring, spring.contains("PUT"));
+        assertTrue(spring.contains(DocViewBundle.message("template.sample.title")));
         assertTrue(spring.contains("/api/demo/users/{userId}"));
         assertTrue(spring.contains("42"));
-        assertTrue(dubbo.contains("查询示例用户"));
-        assertTrue(dubbo.contains("com.example.demo.DemoUserService.findUser"));
-        assertTrue(dubbo.contains("示例用户"));
+        assertTrue(dubbo.contains(DocViewBundle.message("template.sample.title")));
+        assertTrue(dubbo.contains("com.example.demo.DemoUserService.updateUser"));
         assertFalse(spring.contains("ERROR"));
         assertFalse(dubbo.contains("ERROR"));
+    }
+
+    public void testFixedSampleJsonMatchesRequestAndResponseTablesForBothFrameworks() {
+        for (FrameworkEnum framework : List.of(FrameworkEnum.SPRING, FrameworkEnum.DUBBO)) {
+            String[] sections = TemplatePreviewRenderer.render(project,
+                    "$DocView.requestBody@@$DocView.requestExample@@$DocView.responseParam@@$DocView.responseExample",
+                    framework).split("@@");
+            assertEquals(4, sections.length);
+            assertTrue(sections[0], sections[0].contains("displayName") && sections[0].contains("active"));
+            assertTrue(sections[1], sections[1].contains("{\"user\":{\"displayName\":\"Alex\",\"active\":true}}"));
+            assertTrue(sections[2], sections[2].contains("userId") && sections[2].contains("displayName"));
+            assertTrue(sections[3], sections[3].contains("{\"user\":{\"userId\":42,\"displayName\":\"Alex\"}}"));
+        }
     }
 
     public void testOnlyLatestPreviewResultIsDeliveredAndFailuresAreVisible() {

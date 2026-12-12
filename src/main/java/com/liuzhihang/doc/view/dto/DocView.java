@@ -56,6 +56,13 @@ public class DocView {
      */
     private String name;
 
+    /** 仅在整类文档重名时保留业务标题，预览无需推测导出后缀。 */
+    private String originalName;
+
+    public String getDisplayName() {
+        return originalName == null ? name : originalName;
+    }
+
     /**
      * 文档描述
      */
@@ -76,6 +83,9 @@ public class DocView {
      * 接口地址
      */
     private String path;
+
+    /** Dubbo 方法的完整身份，在读取 PSI 时捕获，上传时不再访问源码。 */
+    private String apiIdentity;
 
     /**
      * 请求方式 GET POST PUT DELETE HEAD OPTIONS PATCH

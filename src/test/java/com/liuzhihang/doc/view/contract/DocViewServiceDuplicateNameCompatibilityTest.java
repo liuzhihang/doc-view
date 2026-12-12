@@ -19,6 +19,9 @@ public final class DocViewServiceDuplicateNameCompatibilityTest extends LightJav
         assertEquals("查询用户", result.get(0).getName());
         assertTrue(result.get(2).getName().matches("查询用户_[A-Za-z]{5}2"));
         assertTrue(result.get(4).getName().matches("查询用户_[A-Za-z]{5}4"));
+        assertNull(result.getFirst().getOriginalName());
+        assertEquals("查询用户", result.get(2).getOriginalName());
+        assertEquals("查询用户", result.get(4).getOriginalName());
     }
 
     public void testWholeClassBuildKeepsUniqueNamesAndProducesDistinctNames() {

@@ -46,6 +46,26 @@ public final class BatchExportBackgroundTest extends LightJavaCodeInsightFixture
         templates.setSpringTemplate("BATCH|${DocView.name}|${DocView.path}|${DocView.method}\n");
     }
 
+    public void testDuplicateExportFileNamesNeverLeakIntoTemplateTitles() throws Exception {
+        PsiClass owner = myFixture.addClass("""
+                package batchexport;
+                import org.springframework.web.bind.annotation.*;
+                @RestController public class Names {
+                    @GetMapping("/a") public void user_abcde1() {}
+                    @GetMapping("/b") public void user_abcde1(long id) {}
+                }
+                """);
+        var files = ApplicationManager.getApplication().executeOnPooledThread(() -> ReadAction.compute(() -> {
+            List<DocView> docs = new SpringDocViewServiceImpl().buildDoc(owner, null);
+            return ExportUtils.renderBatch(getProject(), "Names", docs, false, new EmptyProgressIndicator());
+        })).get(10, TimeUnit.SECONDS);
+        assertEquals(2, files.size());
+        assertEquals("user_abcde1.md", files.getFirst().fileName());
+        assertTrue(files.getLast().fileName().matches("user_abcde1_[A-Za-z]{5}1[.]md"));
+        assertEquals("BATCH|user_abcde1|/a|GET\n", files.getFirst().markdown());
+        assertEquals("BATCH|user_abcde1|/b|GET\n", files.getLast().markdown());
+    }
+
     @Override
     protected void tearDown() throws Exception {
         try {

@@ -13,10 +13,12 @@ import com.intellij.testFramework.LightProjectDescriptor;
 import com.intellij.testFramework.fixtures.LightJavaCodeInsightFixtureTestCase;
 import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.ui.treeStructure.SimpleNode;
+import com.liuzhihang.doc.view.dto.DocViewData;
 import com.liuzhihang.doc.view.service.http.HttpRequestBuilder;
 import com.liuzhihang.doc.view.service.http.HttpRequestException;
 import com.liuzhihang.doc.view.service.http.HttpRequestSnapshot;
 import com.liuzhihang.doc.view.service.http.HttpRequestTestSupport;
+import com.liuzhihang.doc.view.service.impl.SpringDocViewServiceImpl;
 import com.liuzhihang.doc.view.utils.CustomFileUtils;
 import com.google.gson.JsonParser;
 
@@ -82,6 +84,107 @@ public final class HttpRequestGenerationContractTest extends LightJavaCodeInsigh
             });
         } finally {
             super.tearDown();
+        }
+    }
+
+    public void testClassMethodAndFinalPathMatchTheGeneratedDocumentation() throws Exception {
+        PsiClass owner = myFixture.addClass("""
+                package contract.httprequest;
+                import org.springframework.web.bind.annotation.*;
+                @RestController
+                @RequestMapping(path = "/users/", method = {RequestMethod.POST})
+                public class InheritedVerb {
+                    @RequestMapping("/save/") public void save() {}
+                }
+                """);
+        PsiMethod save = owner.findMethodsByName("save", false)[0];
+        var doc = new SpringDocViewServiceImpl().buildClassMethodDoc(owner, save);
+        String request = build(save);
+        assertTrue(request, request.contains("POST {{host}}/users/save/"));
+        assertEquals("POST", doc.getMethod());
+        assertEquals("/users/save/", doc.getPath());
+        String markdown = DocViewData.markdownText(getProject(), doc);
+        assertTrue(markdown, markdown.contains("POST") && markdown.contains("/users/save/"));
+        assertFalse(markdown, markdown.contains("application/x-www-form-urlencoded"));
+    }
+
+    public void testFeignAndRootMappingsPreserveFinalSlashInBothOutputs() throws Exception {
+        PsiClass owner = myFixture.addClass("""
+                package contract.httprequest;
+                import org.springframework.web.bind.annotation.*;
+                import org.springframework.cloud.openfeign.FeignClient;
+                @FeignClient(name = "sample", path = "/gateway/")
+                @RequestMapping("/v1/")
+                public interface PathClient {
+                    @GetMapping("/users/") String find();
+                    @GetMapping("/") String root();
+                    @GetMapping String list();
+                }
+                """);
+        for (PsiMethod method : owner.getMethods()) {
+            String path = "find".equals(method.getName()) ? "/gateway/v1/users/" : "/gateway/v1/";
+            var doc = new SpringDocViewServiceImpl().buildClassMethodDoc(owner, method);
+            assertEquals(path, doc.getPath());
+            assertTrue(build(method).contains("GET {{host}}" + path));
+        }
+    }
+
+    public void testBodylessDeleteAndPathBindingsDoNotInferFormHeader() throws Exception {
+        PsiClass owner = myFixture.addClass("""
+                package contract.httprequest;
+                import org.springframework.web.bind.annotation.*;
+                @RestController public class DeleteController {
+                    @DeleteMapping("/cache") public void clear() {}
+                    @DeleteMapping("/cache/{id}") public void remove(@PathVariable("id") String id) {}
+                    @PostMapping("/notify") public void notifyClient(@RequestHeader("Trace") String trace) {}
+                }
+                """);
+        for (PsiMethod method : owner.getMethods()) {
+            var doc = new SpringDocViewServiceImpl().buildClassMethodDoc(owner, method);
+            assertFalse(build(method).contains("Content-Type:"));
+            assertFalse(method.getName(), doc.getHeaderList().stream()
+                    .anyMatch(header -> "Content-Type".equalsIgnoreCase(header.getName())));
+        }
+    }
+
+    public void testExplicitFormAndHeaderPrecedence() throws Exception {
+        PsiClass owner = myFixture.addClass("""
+                package contract.httprequest;
+                import org.springframework.web.bind.annotation.*;
+                @RestController @RequestMapping(consumes = "application/x-www-form-urlencoded")
+                public class FormController {
+                    @PostMapping("/form") public void submit(@RequestParam("q") String q) {}
+                    @PostMapping(path="/other", consumes="text/plain") public void other(@RequestParam("q") String q) {}
+                    @PostMapping("/explicit") public void explicit(@RequestParam("q") String q,
+                            @RequestHeader(name = "content-type", required = false) String type) {}
+                }
+                """);
+        var service = new SpringDocViewServiceImpl();
+        PsiMethod submit = owner.findMethodsByName("submit", false)[0];
+        var form = service.buildClassMethodDoc(owner, submit);
+        assertTrue(build(submit).contains("Content-Type: application/x-www-form-urlencoded"));
+        assertEquals("application/x-www-form-urlencoded", form.getHeaderList().getFirst().getValue());
+        assertTrue(service.buildClassMethodDoc(owner, owner.findMethodsByName("other", false)[0]).getHeaderList().isEmpty());
+        var explicit = service.buildClassMethodDoc(owner, owner.findMethodsByName("explicit", false)[0]);
+        assertEquals(1, explicit.getHeaderList().size());
+        assertEquals("content-type", explicit.getHeaderList().getFirst().getName());
+        assertFalse(explicit.getHeaderList().getFirst().getRequired());
+    }
+
+    public void testMethodWinsForDocsButConflictsRemainUnsupportedInDrafts() {
+        PsiClass owner = myFixture.addClass("""
+                package contract.httprequest;
+                import org.springframework.web.bind.annotation.*;
+                @RestController @RequestMapping(method = RequestMethod.POST)
+                public class MultipleMethods {
+                    @GetMapping("/get") public void get() {}
+                    @RequestMapping(path="/two", method = {RequestMethod.PUT, RequestMethod.POST}) public void two() {}
+                }
+                """);
+        for (PsiMethod method : owner.getMethods()) {
+            var doc = new SpringDocViewServiceImpl().buildClassMethodDoc(owner, method);
+            assertEquals("get".equals(method.getName()) ? "GET" : "PUT", doc.getMethod());
+            assertBuildFailure(HttpRequestException.UNSUPPORTED_MAPPING, method);
         }
     }
 

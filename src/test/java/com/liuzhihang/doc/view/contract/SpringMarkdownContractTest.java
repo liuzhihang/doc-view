@@ -126,7 +126,7 @@ public final class SpringMarkdownContractTest extends LightJavaCodeInsightFixtur
         assertNull(contentType.getValue());
     }
 
-    public void testRequestBodyAndPostKeepTheirExistingContentTypeHeaders() {
+    public void testJsonBodySetsContentTypeButPostQueryDoesNot() {
         PsiClass controller = myFixture.addClass("""
                 package contracts.spring;
 
@@ -151,7 +151,7 @@ public final class SpringMarkdownContractTest extends LightJavaCodeInsightFixtur
 
         DocView postQuery = buildDoc(controller, "postQuery");
         assertEquals(ContentTypeEnum.FORM, postQuery.getContentType());
-        assertEquals("application/x-www-form-urlencoded", postQuery.getHeaderList().get(0).getValue());
+        assertTrue(postQuery.getHeaderList().isEmpty());
     }
 
     private DocView buildDoc(PsiClass controller, String methodName) {

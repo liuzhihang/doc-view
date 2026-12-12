@@ -1,31 +1,42 @@
 package com.liuzhihang.doc.view.service;
 
+import com.intellij.credentialStore.CredentialAttributes;
+import com.intellij.notification.Notification;
+import com.intellij.notification.Notifications;
+import com.intellij.openapi.application.ApplicationManager;
+import com.intellij.openapi.progress.ProcessCanceledException;
+import com.intellij.openapi.progress.ProgressManager;
+import com.intellij.openapi.project.Project;
+import com.intellij.openapi.ui.Messages;
+import com.intellij.openapi.ui.TestDialogManager;
 import com.intellij.testFramework.EdtTestUtil;
 import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.testFramework.ServiceContainerUtil;
-import com.intellij.openapi.application.ApplicationManager;
-import com.intellij.openapi.progress.ProgressManager;
-import com.intellij.openapi.progress.ProcessCanceledException;
-import com.intellij.notification.Notification;
-import com.intellij.notification.Notifications;
-import com.intellij.credentialStore.CredentialAttributes;
+import com.intellij.testFramework.fixtures.LightJavaCodeInsightFixtureTestCase;
+import com.liuzhihang.doc.view.DocViewBundle;
+import com.liuzhihang.doc.view.config.YuQueSettings;
+import com.liuzhihang.doc.view.dto.DocView;
+import com.liuzhihang.doc.view.enums.FrameworkEnum;
+import com.liuzhihang.doc.view.enums.UploadPlatform;
+import com.liuzhihang.doc.view.integration.dto.YuQueCreate;
+import com.liuzhihang.doc.view.integration.dto.YuQueResponse;
+import com.liuzhihang.doc.view.integration.dto.YuQueUpdate;
+import com.liuzhihang.doc.view.integration.impl.YuQueFacadeServiceImpl;
+import com.liuzhihang.doc.view.service.impl.DubboDocViewServiceImpl;
+import com.liuzhihang.doc.view.service.impl.ShowDocServiceImpl;
 import com.liuzhihang.doc.view.service.impl.YApiServiceImpl;
 import com.liuzhihang.doc.view.service.impl.YuQueServiceImpl;
-import com.liuzhihang.doc.view.service.impl.ShowDocServiceImpl;
-import java.util.List;
-import com.liuzhihang.doc.view.integration.impl.YuQueFacadeServiceImpl;
-import com.liuzhihang.doc.view.integration.dto.YuQueResponse;
-import com.liuzhihang.doc.view.integration.dto.YuQueCreate;
-import com.liuzhihang.doc.view.integration.dto.YuQueUpdate;
-import java.util.concurrent.atomic.AtomicInteger;
-import com.intellij.testFramework.fixtures.LightJavaCodeInsightFixtureTestCase;
-import com.liuzhihang.doc.view.dto.DocView;
-import com.liuzhihang.doc.view.enums.UploadPlatform;
 
 import java.awt.EventQueue;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 public final class DocViewUploadServiceTest extends LightJavaCodeInsightFixtureTestCase {
 
@@ -72,14 +83,20 @@ public final class DocViewUploadServiceTest extends LightJavaCodeInsightFixtureT
         AtomicInteger uploads = new AtomicInteger();
         CountDownLatch first = new CountDownLatch(1);
         DocViewUploadService service = new DocViewUploadService() {
-            @Override public boolean checkSettings(com.intellij.openapi.project.Project project) { return true; }
-            @Override public void doUpload(com.intellij.openapi.project.Project project, DocView document) {
+            @Override public UploadPlatform platform() { return UploadPlatform.YAPI; }
+            @Override public boolean checkSettings(Project project) { return true; }
+            @Override public void doUpload(Project project, DocView document) {
                 uploads.incrementAndGet();
                 ProgressManager.getInstance().getProgressIndicator().cancel();
                 first.countDown();
             }
         };
-        EdtTestUtil.runInEdtAndWait(() -> service.upload(getProject(), List.of(new DocView("one"), new DocView("two"))));
+        var previous = TestDialogManager.setTestDialog(message -> Messages.OK);
+        try {
+            EdtTestUtil.runInEdtAndWait(() -> service.upload(getProject(), List.of(new DocView("one"), new DocView("two"))));
+        } finally {
+            TestDialogManager.setTestDialog(previous);
+        }
         assertTrue(first.await(10, TimeUnit.SECONDS));
         PlatformTestUtil.waitForAllBackgroundActivityToCalmDown();
         EdtTestUtil.runInEdtAndWait(PlatformTestUtil::dispatchAllInvocationEventsInIdeEventQueue);
@@ -144,6 +161,174 @@ public final class DocViewUploadServiceTest extends LightJavaCodeInsightFixtureT
         assertTrue("The failed upload should report a platform error", notifications.get() > 0);
     }
 
+    public void testYuQueDisambiguatesVerbsAndPathsAndUpdatesOnlyTheOriginal() throws Exception {
+        var remote = installYuQue();
+        DocView first = endpoint("GET", "/same");
+        uploadInBackground(first, endpoint("POST", "/same"), endpoint("GET", "/same/"),
+                endpoint("GET", "/a/b"), endpoint("GET", "/a_b"),
+                endpoint("GET", "/" + "a".repeat(80) + "/1"), endpoint("GET", "/" + "a".repeat(80) + "/2"));
+        first.setName("Different title");
+        uploadInBackground(first);
+
+        assertEquals(8, remote.queries.size());
+        assertEquals(7, remote.created.size());
+        assertEquals(List.of(1L), remote.updated);
+        assertEquals(remote.queries.getFirst(), remote.queries.getLast());
+        assertTrue(remote.queries.getFirst().startsWith("get-same-"));
+        assertTrue(remote.queries.get(1).startsWith("post-same-"));
+        assertTrue(remote.created.keySet().stream().allMatch(key -> key.matches("[a-z0-9-]+") && key.length() <= 64));
+    }
+
+    public void testYuQueDisambiguatesDubboOverloadsUsingCapturedSignatures() throws Exception {
+        var remote = installYuQue();
+        var owner = myFixture.addClass("""
+                package sample;
+                public interface Lookup {
+                    void find(String name);
+                    void find(long id);
+                }
+                """);
+        var builder = new DubboDocViewServiceImpl();
+        var methods = owner.findMethodsByName("find", false);
+        DocView byName = builder.buildClassMethodDoc(owner, methods[0]);
+        DocView byId = builder.buildClassMethodDoc(owner, methods[1]);
+        uploadInBackground(byName, byId, builder.buildClassMethodDoc(owner, methods[0]));
+        assertEquals(2, remote.created.size());
+        assertEquals(List.of(1L), remote.updated);
+    }
+
+    public void testYuQueDuplicateBatchStopsBeforeAnyRequest() {
+        var remote = installYuQue();
+        var events = new CopyOnWriteArrayList<String>();
+        Notifications listener = new Notifications() {
+            @Override public void notify(Notification notification) {
+                if ("doc-view.NotificationGroup".equals(notification.getGroupId())) events.add(notification.getContent());
+            }
+        };
+        getProject().getMessageBus().connect(getTestRootDisposable()).subscribe(Notifications.TOPIC, listener);
+        var previous = TestDialogManager.setTestDialog(message -> Messages.OK);
+        try {
+            new YuQueServiceImpl().upload(getProject(), List.of(endpoint("GET", "/other"),
+                    endpoint("GET", "/duplicate"), endpoint("GET", "/duplicate")));
+            PlatformTestUtil.waitForAllBackgroundActivityToCalmDown();
+            PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
+            assertTrue("A conflicting batch may not query or write any document", remote.queries.isEmpty());
+            assertTrue(events.toString(), events.contains(DocViewBundle.message("notify.yuque.target.conflict")));
+        } finally {
+            TestDialogManager.setTestDialog(previous);
+        }
+    }
+
+    public void testCancelBatchShowsProjectPlatformAndCountBeforeReadingSettings() {
+        FakeUploadService service = new FakeUploadService(true);
+        var prompts = new ArrayList<String>();
+        var previous = TestDialogManager.setTestDialog(message -> {
+            assertTrue(EventQueue.isDispatchThread());
+            prompts.add(message);
+            return Messages.CANCEL;
+        });
+        try {
+            service.upload(getProject(), List.of());
+            service.upload(getProject(), List.of(new DocView("private-a"), new DocView("private-b")));
+            PlatformTestUtil.waitForAllBackgroundActivityToCalmDown();
+            assertEquals(1, prompts.size());
+            String message = prompts.getFirst();
+            assertTrue(message, message.contains("2") && message.contains("YApi") && message.contains(getProject().getName()));
+            assertFalse(message.contains("private-"));
+            assertEquals(1L, service.checked.getCount());
+            assertEquals(1L, service.uploaded.getCount());
+        } finally {
+            TestDialogManager.setTestDialog(previous);
+        }
+    }
+
+    public void testConfirmedBatchKeepsItsMembersAndSingleItemDoesNotPrompt() throws Exception {
+        var names = new CopyOnWriteArrayList<String>();
+        DocViewUploadService service = new DocViewUploadService() {
+            @Override public UploadPlatform platform() { return UploadPlatform.YAPI; }
+            @Override public boolean checkSettings(Project project) { return true; }
+            @Override public void doUpload(Project project, DocView document) {
+                assertFalse(EventQueue.isDispatchThread());
+                names.add(document.getName());
+            }
+        };
+        var docs = new ArrayList<>(List.of(new DocView("one"), new DocView("two")));
+        AtomicInteger prompts = new AtomicInteger();
+        var previous = TestDialogManager.setTestDialog(message -> {
+            prompts.incrementAndGet();
+            docs.clear();
+            return Messages.OK;
+        });
+        try {
+            service.upload(getProject(), docs);
+            PlatformTestUtil.waitForAllBackgroundActivityToCalmDown();
+            service.upload(getProject(), List.of(new DocView("single")));
+            PlatformTestUtil.waitForAllBackgroundActivityToCalmDown();
+            assertEquals(1, prompts.get());
+            assertEquals(List.of("one", "two", "single"), names);
+        } finally {
+            TestDialogManager.setTestDialog(previous);
+        }
+    }
+
+    private static DocView endpoint(String method, String path) {
+        DocView doc = new DocView("Example");
+        doc.setPath(path);
+        doc.setMethod(method);
+        doc.setType(FrameworkEnum.SPRING);
+        return doc;
+    }
+
+    private void uploadInBackground(DocView... documents) throws Exception {
+        ApplicationManager.getApplication().executeOnPooledThread(() -> {
+            for (DocView document : documents) new YuQueServiceImpl().doUpload(getProject(), document);
+        }).get(10, TimeUnit.SECONDS);
+    }
+
+    private RecordingYuQue installYuQue() {
+        var settings = new YuQueSettings();
+        settings.setUrl("https://docs.example.test");
+        settings.setApiUrl("https://docs.example.test/api");
+        settings.setLogin("team");
+        settings.setRepos("repo");
+        ServiceContainerUtil.replaceService(getProject(), YuQueSettings.class, settings, getTestRootDisposable());
+        var credentials = new IntegrationCredentialService(getProject(), new IntegrationCredentialService.SecretStore() {
+            @Override public String get(CredentialAttributes attributes) { return "fixture-only"; }
+            @Override public void set(CredentialAttributes attributes, String value) { throw new AssertionError(); }
+        });
+        ServiceContainerUtil.replaceService(getProject(), IntegrationCredentialService.class, credentials, getTestRootDisposable());
+        var remote = new RecordingYuQue();
+        ServiceContainerUtil.replaceService(ApplicationManager.getApplication(), YuQueFacadeServiceImpl.class,
+                remote, getTestRootDisposable());
+        return remote;
+    }
+
+    private static final class RecordingYuQue extends YuQueFacadeServiceImpl {
+        final List<String> queries = new ArrayList<>();
+        final Map<String, YuQueResponse> created = new HashMap<>();
+        final List<Long> updated = new ArrayList<>();
+
+        @Override public YuQueResponse getDoc(String url, String token, String namespace, String slug) {
+            queries.add(slug);
+            return created.get(slug);
+        }
+
+        @Override public YuQueResponse create(String url, String token, String namespace, YuQueCreate input) {
+            var response = new YuQueResponse();
+            var data = new YuQueResponse.Data();
+            data.setSlug(input.getSlug());
+            data.setId(created.size() + 1L);
+            response.setData(data);
+            created.put(input.getSlug(), response);
+            return response;
+        }
+
+        @Override public YuQueResponse update(String url, String token, String namespace, Long id, YuQueUpdate input) {
+            updated.add(id);
+            return created.get(input.getSlug());
+        }
+    }
+
     private AtomicInteger trackNotifications() {
         AtomicInteger count = new AtomicInteger();
         Notifications listener = new Notifications() {
@@ -157,6 +342,7 @@ public final class DocViewUploadServiceTest extends LightJavaCodeInsightFixtureT
     }
 
     private static final class FakeUploadService implements DocViewUploadService {
+        @Override public UploadPlatform platform() { return UploadPlatform.YAPI; }
         private final boolean configured;
         private final CountDownLatch checked = new CountDownLatch(1);
         private final CountDownLatch uploaded = new CountDownLatch(1);
@@ -168,14 +354,14 @@ public final class DocViewUploadServiceTest extends LightJavaCodeInsightFixtureT
         }
 
         @Override
-        public boolean checkSettings(com.intellij.openapi.project.Project project) {
+        public boolean checkSettings(Project project) {
             checkRanInBackground.set(!EventQueue.isDispatchThread());
             checked.countDown();
             return configured;
         }
 
         @Override
-        public void doUpload(com.intellij.openapi.project.Project project, DocView docView) {
+        public void doUpload(Project project, DocView docView) {
             uploadRanInBackground.set(!EventQueue.isDispatchThread());
             uploaded.countDown();
         }

@@ -21,6 +21,7 @@ import com.intellij.ui.treeStructure.SimpleNode;
 import com.intellij.ui.treeStructure.SimpleTree;
 import com.liuzhihang.doc.view.dto.DocView;
 import com.liuzhihang.doc.view.data.DocViewDataKeys;
+import com.liuzhihang.doc.view.enums.UploadPlatform;
 import com.liuzhihang.doc.view.service.DocViewUploadService;
 import com.liuzhihang.doc.view.ui.window.DocViewNode;
 import org.jetbrains.annotations.NotNull;
@@ -205,6 +206,11 @@ public final class CatalogUploadActionTest extends LightJavaCodeInsightFixtureTe
             documents.add(docViewList);
             uploadCount.incrementAndGet();
             uploaded.countDown();
+        }
+
+        @Override
+        public @NotNull UploadPlatform platform() {
+            return UploadPlatform.YAPI;
         }
 
         @Override

@@ -259,6 +259,81 @@ public final class PreviewLifecycleTest extends LightJavaCodeInsightFixtureTestC
         assertNull("A failed generation must not expose stale Markdown", fieldValue(form, "currentMarkdownText", String.class));
     }
 
+    public void testRealSpringCatalogUsesRoutesForDuplicateNamesAndKeepsTheExportName() throws Exception {
+        myFixture.addClass("""
+                package org.springframework.web.bind.annotation;
+                public @interface PostMapping { String[] value() default {}; }
+                """);
+        PsiClass owner = myFixture.addClass("""
+                package preview;
+                import org.springframework.web.bind.annotation.*;
+                @RestController public class CustomerApi {
+                    @GetMapping("/users") public void users() {}
+                    @PostMapping("/users") public void users(long id) {}
+                    @GetMapping("/health") public void health() {}
+                }
+                """);
+        PreviewForm form = openClassPreview(owner);
+        EdtTestUtil.runInEdtAndWait(() -> {
+            javax.swing.JList<?> rows = fieldValue(form, "catalogList", javax.swing.JList.class);
+            assertEquals(3, rows.getModel().getSize());
+            assertEquals("users  GET /users", rows.getModel().getElementAt(0).toString());
+            assertEquals("users  POST /users", rows.getModel().getElementAt(1).toString());
+            assertEquals("health", rows.getModel().getElementAt(2).toString());
+            assertTrue("Only colliding titles need a second line",
+                    rows.getCellBounds(0, 0).height > rows.getCellBounds(2, 2).height);
+            rows.setSelectedIndex(1);
+            DocView selected = fieldValue(form, "currentDocView", DocView.class);
+            assertEquals("POST", selected.getMethod());
+            assertTrue("Preserve the export name separately", selected.getName().matches("users_[A-Za-z]{5}1"));
+        });
+        awaitPreviewStatusCallbacks();
+        EdtTestUtil.runInEdtAndWait(() -> {
+            String text = fieldValue(form, "currentMarkdownText", String.class);
+            assertNotNull(text);
+            assertTrue(text, text.contains("POST") && text.contains("/users"));
+            assertFalse("Random file suffix must not appear in the Markdown title", text.contains("users_"));
+        });
+    }
+
+    public void testDubboOverloadsAndEqualRoutesUseStableJavaSignatures() throws Exception {
+        PsiClass dubbo = myFixture.addClass("""
+                package preview;
+                @org.apache.dubbo.config.annotation.DubboService
+                public interface CustomerLookup {
+                    void find(long id);
+                    void find(int id);
+                }
+                """);
+        PsiClass spring = myFixture.addClass("""
+                package preview;
+                import org.springframework.web.bind.annotation.*;
+                @RestController public class FilteredCustomers {
+                    @GetMapping("/users") public void find(long id) {}
+                    @GetMapping("/users") public void find(int id) {}
+                }
+                """);
+        for (PsiClass owner : List.of(dubbo, spring)) {
+            PreviewForm form = openClassPreview(owner);
+            EdtTestUtil.runInEdtAndWait(() -> {
+                javax.swing.JList<?> rows = fieldValue(form, "catalogList", javax.swing.JList.class);
+                assertEquals(2, rows.getModel().getSize());
+                assertEquals("find  find(long)", rows.getModel().getElementAt(0).toString());
+                assertEquals("find  find(int)", rows.getModel().getElementAt(1).toString());
+            });
+        }
+    }
+
+    private PreviewForm openClassPreview(PsiClass owner) throws Exception {
+        PreviewForm form = createForm(owner);
+        EdtTestUtil.runInEdtAndWait(() -> {
+            initializeUi(form);
+            invoke(form, "buildDoc", new Class<?>[0]);
+        });
+        awaitPreviewStatusCallbacks();
+        return form;
+    }
+
     public void testDuplicateTitlesUseTheSelectedEntryAndWaitForTheStableEvent() throws Exception {
         PreviewForm form = createForm();
         DocView first = new DocView("Same title");
@@ -270,8 +345,9 @@ public final class PreviewLifecycleTest extends LightJavaCodeInsightFixtureTestC
         EdtTestUtil.runInEdtAndWait(() -> {
             initializeUi(form);
             fieldValue(form, "loadRequest", AtomicLong.class).set(1L);
-            invoke(form, "applyDocViewList", new Class<?>[]{List.class, Map.class, long.class},
-                    List.of(first, second), Map.of(first, "First", second, "Second"), 1L);
+            invoke(form, "applyDocViewList", new Class<?>[]{List.class, Map.class, List.class, long.class},
+                    List.of(first, second), Map.of(first, "First", second, "Second"),
+                    PreviewCatalogItem.capture(List.of(first, second)), 1L);
             javax.swing.JList<?> rows = fieldValue(form, "catalogList", javax.swing.JList.class);
             AtomicLong requests = fieldValue(form, "renderRequest", AtomicLong.class);
             assertEquals(2, rows.getModel().getSize());
@@ -295,7 +371,8 @@ public final class PreviewLifecycleTest extends LightJavaCodeInsightFixtureTestC
         EdtTestUtil.runInEdtAndWait(() -> {
             initializeUi(form);
             fieldValue(form, "loadRequest", AtomicLong.class).set(1L);
-            invoke(form, "applyDocViewList", new Class<?>[]{List.class, Map.class, long.class}, List.of(), Map.of(), 1L);
+            invoke(form, "applyDocViewList", new Class<?>[]{List.class, Map.class, List.class, long.class},
+                    List.of(), Map.of(), List.of(), 1L);
         });
 
         assertEquals(DocViewBundle.message("ui.preview.empty"), documentText(form));

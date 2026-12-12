@@ -22,6 +22,7 @@ import com.liuzhihang.doc.view.integration.dto.YApiQuery;
 import com.liuzhihang.doc.view.integration.dto.YapiSave;
 import com.liuzhihang.doc.view.integration.impl.YApiFacadeServiceImpl;
 import com.liuzhihang.doc.view.notification.DocViewNotification;
+import com.liuzhihang.doc.view.enums.UploadPlatform;
 import com.liuzhihang.doc.view.service.DocViewUploadService;
 import com.liuzhihang.doc.view.service.IntegrationCredentialService;
 import com.liuzhihang.doc.view.utils.DocViewBackgroundTasks;
@@ -42,6 +43,11 @@ import java.util.stream.Collectors;
 @Service
 public final class YApiServiceImpl implements DocViewUploadService {
 
+
+    @Override
+    public @NotNull UploadPlatform platform() {
+        return UploadPlatform.YAPI;
+    }
 
     @Override
     public boolean checkSettings(@NotNull Project project) {

@@ -1,9 +1,9 @@
 package com.liuzhihang.doc.view.service.impl;
 
+import com.intellij.openapi.module.ModuleUtilCore;
 import com.intellij.openapi.progress.ProgressManager;
 import com.intellij.psi.PsiClass;
 import com.intellij.psi.PsiMethod;
-import com.intellij.psi.PsiSubstitutor;
 import com.intellij.psi.PsiType;
 import com.liuzhihang.doc.view.dto.Body;
 import com.liuzhihang.doc.view.dto.DocView;
@@ -17,9 +17,11 @@ import com.liuzhihang.doc.view.utils.DubboPsiUtils;
 import com.liuzhihang.doc.view.utils.ParamPsiUtils;
 import org.jetbrains.annotations.NotNull;
 
+import java.util.Arrays;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.function.Supplier;
+import java.util.stream.Collectors;
 
 /**
  * Dubbo 处理服务
@@ -89,13 +91,14 @@ public class DubboDocViewServiceImpl implements DocViewService {
         docView.setSince(CustomPsiCommentUtils.tagDocComment(psiMethod.getDocComment(), "since"));
         docView.setVersion(CustomPsiCommentUtils.tagDocComment(psiMethod.getDocComment(), "version"));
         docView.setPath(psiClass.getName() + "#" + psiMethod.getName());
+        docView.setApiIdentity(methodIdentity(psiClass, psiMethod));
         docView.setMethod("Dubbo");
         // docView.setDomain();
         docView.setType(FrameworkEnum.DUBBO);
 
         // 有参数
         if (psiMethod.hasParameters()) {
-            docView.setReqBody(cachedBody(psiClass, "dubbo-request-body", methodIdentity(psiClass, psiMethod),
+            docView.setReqBody(cachedBody(psiClass, "dubbo-request-body", docView.getApiIdentity(),
                     () -> DubboPsiUtils.buildBody(psiMethod)));
             docView.setContentType(ContentTypeEnum.JSON);
             docView.setReqBodyExample(DubboPsiUtils.getReqBodyJson(psiMethod));
@@ -126,6 +129,10 @@ public class DubboDocViewServiceImpl implements DocViewService {
     }
 
     private String methodIdentity(@NotNull PsiClass psiClass, @NotNull PsiMethod psiMethod) {
-        return psiClass.getQualifiedName() + "#" + psiMethod.getSignature(PsiSubstitutor.EMPTY);
+        var module = ModuleUtilCore.findModuleForPsiElement(psiClass);
+        String parameterTypes = Arrays.stream(psiMethod.getParameterList().getParameters())
+                .map(parameter -> parameter.getType().getCanonicalText()).collect(Collectors.joining(","));
+        return (module == null ? "" : module.getName()) + ":" + psiClass.getQualifiedName() + "#"
+                + psiMethod.getName() + "(" + parameterTypes + ")";
     }
 }

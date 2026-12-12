@@ -1,8 +1,9 @@
 package com.liuzhihang.doc.view.service;
 
 import com.intellij.openapi.application.ApplicationManager;
-import com.intellij.openapi.project.Project;
 import com.intellij.openapi.progress.ProcessCanceledException;
+import com.intellij.openapi.project.Project;
+import com.intellij.openapi.ui.Messages;
 import com.liuzhihang.doc.view.DocViewBundle;
 import com.liuzhihang.doc.view.dto.DocView;
 import com.liuzhihang.doc.view.enums.UploadPlatform;
@@ -16,8 +17,7 @@ import org.jetbrains.annotations.NotNull;
 import java.util.List;
 
 /**
- * 上传到 showDoc
- *
+ * 文档平台上传入口
  * @author liuzhihang
  * @date 2021/7/27 12:00
  */
@@ -34,42 +34,37 @@ public interface DocViewUploadService {
         };
     }
 
-    /**
-     * 批量上传, 都是循环调用的单个上传接口
-     *
-     * @param project
-     * @param docViewList
-     */
+    @NotNull UploadPlatform platform();
+
+    /** 在读配置和发送首个请求前检查整批目标。 */
+    default boolean checkBatch(@NotNull Project project, @NotNull List<DocView> documents) {
+        return true;
+    }
+
+    /** 在 EDT 确认已准备好的批次，后台只处理确认时的成员。 */
     default void upload(@NotNull Project project, @NotNull List<DocView> docViewList) {
+        if (project.isDisposed() || docViewList.isEmpty()) return;
+        List<DocView> documents = List.copyOf(docViewList);
+        if (documents.size() > 1 && Messages.showOkCancelDialog(project,
+                DocViewBundle.message("upload.confirm.message", project.getName(), documents.size(), platform().getDisplayName()),
+                DocViewBundle.message("upload.confirm.title"), DocViewBundle.message("upload.confirm.action"),
+                Messages.getCancelButton(), Messages.getQuestionIcon()) != Messages.OK) return;
+        if (project.isDisposed()) return;
+
         DocViewBackgroundTasks.runTask(project, DocViewBundle.message("task.docview.upload"), true, indicator -> {
             if (project.isDisposed()) throw new ProcessCanceledException();
-            if (!checkSettings(project)) {
-                return;
-            }
-            for (DocView docView : docViewList) {
+            if (documents.size() > 1 && !checkBatch(project, documents)) return;
+            if (!checkSettings(project)) return;
+            for (DocView docView : documents) {
                 indicator.checkCanceled();
                 if (project.isDisposed()) throw new ProcessCanceledException();
                 doUpload(project, docView);
             }
         }, throwable -> DocViewNotification.notifyError(project, DocViewBundle.message("notify.integration.upload.error")));
-
     }
 
-    /**
-     * 上传到 showDoc
-     *
-     * @param project
-     * @param docView
-     */
     default void upload(@NotNull Project project, @NotNull DocView docView) {
-        DocViewBackgroundTasks.runTask(project, DocViewBundle.message("task.docview.upload"), true,
-                indicator -> {
-                    if (project.isDisposed()) throw new ProcessCanceledException();
-                    if (checkSettings(project)) {
-                        doUpload(project, docView);
-                    }
-                },
-                throwable -> DocViewNotification.notifyError(project, DocViewBundle.message("notify.integration.upload.error")));
+        upload(project, List.of(docView));
     }
 
     /**

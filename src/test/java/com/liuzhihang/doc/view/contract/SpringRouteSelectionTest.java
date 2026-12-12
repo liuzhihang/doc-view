@@ -52,12 +52,17 @@ public final class SpringRouteSelectionTest extends LightJavaCodeInsightFixtureT
     public void testPathAliasAndConstantExpressions() {
         PsiClass controller = controller("@RequestMapping(path={\"api/\", \"backup\"})",
                 "@GetMapping(path={Routes.PREFIX + \"users/\", \"ignored\"})");
-        assertEquals("/api/v1/users", SpringPsiUtils.path(controller, controller.getMethods()[0]));
+        assertEquals("/api/v1/users/", SpringPsiUtils.path(controller, controller.getMethods()[0]));
     }
 
     public void testScalarValueAndEmptyPath() {
         PsiClass controller = controller("@RequestMapping(\"/api/\")", "@GetMapping(value={})");
-        assertEquals("/api", SpringPsiUtils.path(controller, controller.getMethods()[0]));
+        assertEquals("/api/", SpringPsiUtils.path(controller, controller.getMethods()[0]));
+    }
+
+    public void testRootRouteIsNotAnEmptyPath() {
+        PsiClass controller = controller("", "@GetMapping(\"/\")");
+        assertEquals("/", SpringPsiUtils.path(controller, controller.getMethods()[0]));
     }
 
     public void testEmptyValueArrayFallsBackToPathAlias() {

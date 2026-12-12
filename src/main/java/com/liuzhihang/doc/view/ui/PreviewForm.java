@@ -108,7 +108,7 @@ public class PreviewForm implements Disposable {
     /**
      * 目录面板
      */
-    private final JBList<String> catalogList = new JBList<>();
+    private final JBList<PreviewCatalogItem> catalogList = new JBList<>();
 
     /**
      * 目录面板操作栏
@@ -409,6 +409,7 @@ public class PreviewForm implements Disposable {
 
         catalogPane.setBorder(JBUI.Borders.emptyLeft(5));
         catalogList.setBorder(JBUI.Borders.empty());
+        catalogList.setCellRenderer(new PreviewCatalogItem.Renderer());
         catalogList.setSelectionMode(javax.swing.ListSelectionModel.SINGLE_SELECTION);
         catalogList.addListSelectionListener(event -> {
             if (event.getValueIsAdjusting() || docViewList == null) return;
@@ -674,7 +675,7 @@ public class PreviewForm implements Disposable {
                 Clipboard clipboard = Toolkit.getDefaultToolkit().getSystemClipboard();
                 clipboard.setContents(selection, selection);
 
-                DocViewNotification.notifyInfo(psiClass.getProject(), DocViewBundle.message("notify.copy.success", currentDocView.getName()));
+                DocViewNotification.notifyInfo(psiClass.getProject(), DocViewBundle.message("notify.copy.success", currentDocView.getDisplayName()));
             }
         });
 
@@ -791,7 +792,8 @@ public class PreviewForm implements Disposable {
                             qualifiedNames.put(docView, owner == null ? null : owner.getQualifiedName());
                             classNames.put(docView, owner == null ? "DocView" : owner.getName());
                         }
-                        return new PreviewListSnapshot(docViews, qualifiedNames, classNames);
+                        return new PreviewListSnapshot(docViews, qualifiedNames, classNames,
+                                PreviewCatalogItem.capture(docViews));
                     }));
                 } finally {
                     loadIndicators.remove(requestId, indicator);
@@ -804,7 +806,7 @@ public class PreviewForm implements Disposable {
                     try {
                         PreviewListSnapshot snapshot = result.get();
                         docViewClassNames = snapshot.classNames();
-                        applyDocViewList(snapshot.documents(), snapshot.qualifiedNames(), requestId);
+                        applyDocViewList(snapshot.documents(), snapshot.qualifiedNames(), snapshot.items(), requestId);
                     } catch (RuntimeException exception) {
                         handleLoadFailure(requestId, exception);
                     }
@@ -825,6 +827,7 @@ public class PreviewForm implements Disposable {
 
     private void applyDocViewList(@NotNull List<DocView> loadedDocViewList,
                                   @NotNull Map<DocView, String> qualifiedNames,
+                                  @NotNull List<PreviewCatalogItem> items,
                                   long requestId) {
         if (!isCurrentLoad(requestId)) {
             return;
@@ -834,7 +837,7 @@ public class PreviewForm implements Disposable {
         docViewQualifiedNames = Collections.unmodifiableMap(new IdentityHashMap<>(qualifiedNames));
 
         markdownCache.clear();
-        catalogList.setListData(docViewList.stream().map(DocView::getName).toArray(String[]::new));
+        catalogList.setListData(items.toArray(PreviewCatalogItem[]::new));
 
         // 默认选择第一个
         if (!docViewList.isEmpty()) {
@@ -1090,7 +1093,8 @@ public class PreviewForm implements Disposable {
 
     private record PreviewListSnapshot(@NotNull List<DocView> documents,
                                        @NotNull Map<DocView, String> qualifiedNames,
-                                       @NotNull Map<DocView, String> classNames) {
+                                       @NotNull Map<DocView, String> classNames,
+                                       @NotNull List<PreviewCatalogItem> items) {
         private PreviewListSnapshot {
             documents = List.copyOf(documents);
             qualifiedNames = Collections.unmodifiableMap(new IdentityHashMap<>(qualifiedNames));

@@ -157,7 +157,7 @@ public class UserServiceImpl implements UserService {
 
 Settings 和 Clear Cache 收纳在工具窗口原生 **…** 菜单；HTTP 支持范围与操作见[生成 HTTP 请求](http-requests.md)。
 
-工具栏的 **Export** 菜单包含 **Export Markdown**（选择目录批量导出）和 **Generate or Update Project Docs**（生成或更新项目文档）。工具栏、右键菜单和弹出框中的同类操作使用 IDEA 图标，悬浮提示与菜单名称说明操作。
+工具栏的 **Export** 菜单包含 **Export All APIs as Markdown / 导出全部接口为 Markdown**（选择输出目录，导出项目目录中的全部接口）和 **Generate or Update Project Docs**（生成或更新项目文档）。工具栏、右键菜单和弹出框中的同类操作使用 IDEA 图标，悬浮提示与菜单名称说明操作。
 
 项目文档入口为 **Generate or Update Project Docs / 生成或更新项目文档**，并在同一菜单加入 **Open Project Docs / 打开项目文档目录**、**Search Project Docs / 搜索项目文档**。操作及状态说明见[项目文档库](mcp.md)。
 
@@ -166,6 +166,7 @@ Settings 和 Clear Cache 收纳在工具窗口原生 **…** 菜单；HTTP 支�
 #### 预览与编辑
 
 - **源码右键 Doc View**：打开当前方法或类的预览；动作会先保存 IDE 中尚未保存的文档，索引期间入口可能隐藏。
+- **类预览左栏**保留业务标题。同名接口在第二行显示方法和路径，例如 `GET /users`、`POST /users`。Dubbo 重载或 HTTP 路由也相同时显示 Java 签名。悬停可看完整说明。选中哪一行，复制和单篇导出就使用哪一篇。Markdown 正文使用原始业务标题。整类批量生成时，文件名仍按原规则去重。
 - **侧栏方法节点 → 打开 Markdown 文档（Open Markdown Document）**：在编辑器打开 Markdown。文件位于 IDE 的 Scratch 扩展区域，不会自动进入项目 Git 仓库。
 - **预览 Copy**：复制当前 Markdown，不会上传或创建项目文件。
 - **Doc Editor / 参数编辑**：底部使用三个图标按钮，依次为 **JSON 图标：复制字段示例 JSON**、**Markdown 图标：复制当前编辑的参数表**、**对勾：写回源码**。悬停查看完整名称和说明；写回会将支持的字段描述和必填修改更新到源码注释或注解，复制不会写回。写回后检查代码差异；这与修改 Markdown 模板不同。
@@ -178,7 +179,7 @@ Settings 和 Clear Cache 收纳在工具窗口原生 **…** 菜单；HTTP 支�
 
 #### 上传
 
-- **Upload / Doc Upload**：把文档发送到选定平台，属于外部写入。先核对目标、范围和权限。
+- 工具栏的 **Upload All APIs… / 上传全部接口…** 处理整个项目目录。仅上传某个节点时，右键该节点选择 **Upload**。多个接口会先提示项目、数量和目标平台，单个接口直接上传。详见[平台集成](integrations.md)。
 
 **源码、生成文件和平台文档不会自动双向同步。** 改注释/设置后重新生成，再按需要导出或上传；手工修改生成 Markdown 不等于修改源码或全局模板。需要长期维护的生成文档请导出到明确目录并自行管理版本。
 

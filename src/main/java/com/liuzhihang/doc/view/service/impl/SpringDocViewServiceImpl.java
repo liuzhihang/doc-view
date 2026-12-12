@@ -96,7 +96,7 @@ public class SpringDocViewServiceImpl implements DocViewService {
             docView.setContentType(ContentTypeEnum.FORM);
         }
 
-        docView.setHeaderList(SpringPsiUtils.buildHeader(psiMethod));
+        docView.setHeaderList(SpringPsiUtils.buildHeader(psiMethod, docView.getContentType(), docView.getMethod()));
 
         PsiType returnType = psiMethod.getReturnType();
         if (returnType != null && returnType.isValid() && !PsiTypes.voidType().equals(returnType)) {

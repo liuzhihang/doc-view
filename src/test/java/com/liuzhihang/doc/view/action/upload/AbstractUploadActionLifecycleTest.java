@@ -10,6 +10,7 @@ import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.testFramework.fixtures.LightJavaCodeInsightFixtureTestCase;
 import com.liuzhihang.doc.view.action.AbstractAction;
 import com.liuzhihang.doc.view.dto.DocView;
+import com.liuzhihang.doc.view.enums.UploadPlatform;
 import com.liuzhihang.doc.view.service.DocViewUploadService;
 import com.liuzhihang.doc.view.utils.DocViewBackgroundTasks;
 import org.jetbrains.annotations.NotNull;
@@ -153,6 +154,11 @@ public final class AbstractUploadActionLifecycleTest extends LightJavaCodeInsigh
             documents.set(docViewList);
             uploadCount.incrementAndGet();
             uploaded.countDown();
+        }
+
+        @Override
+        public @NotNull UploadPlatform platform() {
+            return UploadPlatform.YAPI;
         }
 
         @Override

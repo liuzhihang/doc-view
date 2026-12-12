@@ -95,7 +95,8 @@ public interface DocViewService {
                 if (nameSet.contains(currentName)) {
                     nameSet.remove(currentName);
                 } else {
-                    docView.setName(docView.getName() + "_" + RandomStringUtils.secure().nextAlphabetic(5) + i);
+                    docView.setOriginalName(currentName);
+                    docView.setName(currentName + "_" + RandomStringUtils.secure().nextAlphabetic(5) + i);
                 }
 
             }
