@@ -1,6 +1,7 @@
 package com.liuzhihang.doc.view.ui.window;
 
 import com.intellij.ide.projectView.PresentationData;
+import com.intellij.openapi.command.WriteCommandAction;
 import com.intellij.psi.PsiClass;
 import com.intellij.testFramework.fixtures.LightJavaCodeInsightFixtureTestCase;
 import com.intellij.ui.SimpleTextAttributes;
@@ -63,18 +64,100 @@ public final class ApiTreeNavigationTest extends LightJavaCodeInsightFixtureTest
         SimpleNode[] methods = classNode().getChildren();
         methods[0].update();
         methods[1].update();
-        assertEquals("The first overload needs method name and business description", 2,
-                methods[0].getPresentation().getColoredText().size());
-        assertEquals("The second overload needs method name and business description", 2,
-                methods[1].getPresentation().getColoredText().size());
+        assertEquals("GET /users/name", methods[0].getPresentation().getColoredText().get(1).getText().trim());
+        assertEquals("GET /users/id", methods[1].getPresentation().getColoredText().get(1).getText().trim());
         assertEquals("find", methods[0].getPresentation().getColoredText().getFirst().getText());
         assertEquals("find", methods[1].getPresentation().getColoredText().getFirst().getText());
-        assertEquals("查询用户", methods[0].getPresentation().getColoredText().get(1).getText().trim());
-        assertEquals("查询用户", methods[1].getPresentation().getColoredText().get(1).getText().trim());
+        assertEquals("查询用户", methods[0].getPresentation().getColoredText().getLast().getText().trim());
+        assertEquals("查询用户", methods[1].getPresentation().getColoredText().getLast().getText().trim());
         assertTrue(methods[0].getPresentation().getTooltip().contains("find(java.lang.String)"));
         assertTrue(methods[1].getPresentation().getTooltip().contains("find(long)"));
         assertSame(com.intellij.icons.AllIcons.Nodes.Method, methods[0].getPresentation().getIcon(false));
         assertSame(com.intellij.icons.AllIcons.Nodes.Method, methods[1].getPresentation().getIcon(false));
+    }
+
+    public void testModuleCountAndPackageHintsTrackOnlyCurrentNameCollisions() {
+        PsiClass duplicate = myFixture.addClass("""
+                package contract.billing.navigation;
+                import org.springframework.web.bind.annotation.*;
+                /** 用户接口 */
+                @RestController
+                public class UsersController {
+                    @GetMapping("/status")
+                    public void status() {}
+                }
+                """);
+        ModuleNode module = new ModuleNode(new RootNode(), getModule());
+        module.update();
+        assertEquals(SimpleTextAttributes.REGULAR_BOLD_ATTRIBUTES,
+                module.getPresentation().getColoredText().getFirst().getAttributes());
+        assertEquals("(2)", module.getPresentation().getColoredText().getLast().getText().trim());
+        ClassNode billing = (ClassNode) module.getChildren()[0];
+        ClassNode original = (ClassNode) module.getChildren()[1];
+        assertEquals("billing.navigation", billing.getPresentation().getColoredText().get(1).getText().trim());
+        assertEquals("navigation", original.getPresentation().getColoredText().get(1).getText().trim());
+        assertTrue(billing.getPresentation().getTooltip().contains("contract.billing.navigation.UsersController"));
+        assertTrue(billing.getSearchText().contains("contract.billing.navigation.UsersController"));
+        assertEquals("用户接口", billing.getName());
+        WriteCommandAction.runWriteCommandAction(getProject(), () -> duplicate.getContainingFile().delete());
+        module.updateNode(getProject());
+        assertEquals("(1)", module.getPresentation().getColoredText().getLast().getText().trim());
+        assertEquals(2, module.getChildren()[0].getPresentation().getColoredText().size());
+        assertEquals("用户接口", module.getChildren()[0].getPresentation().getColoredText().getLast().getText().trim());
+    }
+
+    public void testParentPackageAndSubpackageKeepDistinctHintsOnBothRows() {
+        myFixture.addClass("""
+                package contract.navigation.admin;
+                import org.springframework.web.bind.annotation.*;
+                @RestController
+                public class UsersController {
+                    @GetMapping("/status") public void status() {}
+                }
+                """);
+        var classes = new ModuleNode(new RootNode(), getModule()).getChildren();
+        assertEquals(2, classes.length);
+        assertEquals("navigation", classes[0].getPresentation().getColoredText().get(1).getText().trim());
+        assertEquals("navigation.admin", classes[1].getPresentation().getColoredText().get(1).getText().trim());
+    }
+
+    public void testUnhelpfulOrMissingRoutesDoNotClutterOverloadRows() {
+        myFixture.addClass("""
+                package org.springframework.web.bind.annotation;
+                public @interface PostMapping { String[] value() default {}; }
+                """);
+        PsiClass type = myFixture.addClass("""
+                package contract.navigation;
+                import org.springframework.web.bind.annotation.*;
+                @RestController
+                public class CollisionsController {
+                    @GetMapping("/same") public void load(String name) {}
+                    @GetMapping("/same") public void load(long id) {}
+                    @GetMapping public void lookup(String name) {}
+                    @GetMapping public void lookup(long id) {}
+                    @GetMapping("/by-id") public void save(String name) {}
+                    @PostMapping("/by-id") public void save(long id) {}
+                    @GetMapping public void handle(String name) {}
+                    @PostMapping public void handle(long id) {}
+                    /** Read by name */
+                    @GetMapping("/by-name") public void read(String name) {}
+                    /** Read by ID */
+                    @GetMapping("/by-id") public void read(long id) {}
+                }
+                """);
+        SimpleNode[] methods = new ClassNode(new ModuleNode(new RootNode(), getModule()), type).getChildren();
+        assertEquals(10, methods.length);
+        for (SimpleNode method : methods) method.update();
+        for (int index = 0; index < 4; index++) {
+            assertEquals(1, methods[index].getPresentation().getColoredText().size());
+            assertTrue(methods[index].getPresentation().getTooltip().contains("("));
+        }
+        assertEquals("GET /by-id", methods[4].getPresentation().getColoredText().getLast().getText().trim());
+        assertEquals("POST /by-id", methods[5].getPresentation().getColoredText().getLast().getText().trim());
+        assertEquals("GET", methods[6].getPresentation().getColoredText().getLast().getText().trim());
+        assertEquals("POST", methods[7].getPresentation().getColoredText().getLast().getText().trim());
+        assertEquals(2, methods[8].getPresentation().getColoredText().size());
+        assertEquals(2, methods[9].getPresentation().getColoredText().size());
     }
 
     public void testMethodNameFallbackIsNotRepeatedAsDescription() {
@@ -111,8 +194,8 @@ public final class ApiTreeNavigationTest extends LightJavaCodeInsightFixtureTest
         ClassNode node = classNode();
         MethodNode method = (MethodNode) node.getChildren()[0];
         var searchText = DocViewNode.class.getMethod("getSearchText");
-        assertEquals("UsersController 用户接口", searchText.invoke(node));
-        assertEquals("find(java.lang.String) 查询用户", searchText.invoke(method));
+        assertEquals("UsersController 用户接口 contract.navigation.UsersController", searchText.invoke(node));
+        assertEquals("find(java.lang.String) 查询用户 GET /users/name", searchText.invoke(method));
         assertEquals("ping()", searchText.invoke(node.getChildren()[2]));
         assertEquals("The platform formatter must keep the class search text", node.getSearchText(),
                 TreeSpeedSearch.NODE_PRESENTATION_FUNCTION.apply(pathFor(node)));
@@ -166,7 +249,7 @@ public final class ApiTreeNavigationTest extends LightJavaCodeInsightFixtureTest
         assertSame(controller, source.invoke(null, node));
         assertSame(method.getPsiMethod(), source.invoke(null, method));
         assertNull(source.invoke(null, new RootNode()));
-        com.intellij.openapi.command.WriteCommandAction.runWriteCommandAction(getProject(), () -> method.getPsiMethod().delete());
+        WriteCommandAction.runWriteCommandAction(getProject(), () -> method.getPsiMethod().delete());
         assertNull(source.invoke(null, method));
     }
 

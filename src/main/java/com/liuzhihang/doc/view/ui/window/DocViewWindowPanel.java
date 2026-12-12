@@ -1,6 +1,7 @@
 package com.liuzhihang.doc.view.ui.window;
 
 import com.intellij.ide.util.treeView.AbstractTreeStructure;
+import com.intellij.ide.util.treeView.NodeRenderer;
 import com.intellij.icons.AllIcons;
 import com.intellij.openapi.Disposable;
 import com.intellij.openapi.actionSystem.ActionManager;
@@ -32,6 +33,7 @@ import com.intellij.ui.DocumentAdapter;
 import com.intellij.ui.PopupHandler;
 import com.intellij.ui.ScrollPaneFactory;
 import com.intellij.ui.SearchTextField;
+import com.intellij.ui.SimpleTextAttributes;
 import com.intellij.ui.TreeSpeedSearch;
 import com.intellij.ui.components.JBLabel;
 import com.intellij.ui.components.JBTextField;
@@ -927,7 +929,19 @@ public class DocViewWindowPanel extends SimpleToolWindowPanel implements Disposa
         return !disposed && !project.isDisposed() && !toolWindow.isDisposed();
     }
 
+    private static final class CatalogRenderer extends NodeRenderer {
+        @Override
+        public void append(@NotNull String text, @NotNull SimpleTextAttributes attributes, boolean mainText) {
+            if (mySelected && (attributes == SimpleTextAttributes.GRAYED_ATTRIBUTES
+                    || attributes == SimpleTextAttributes.GRAYED_SMALL_ATTRIBUTES)) {
+                attributes = new SimpleTextAttributes(attributes.getStyle(), null);
+            }
+            super.append(text, attributes, mainText);
+        }
+    }
+
     private void initCatalogTree() {
+        catalogTree.setCellRenderer(new CatalogRenderer());
         catalogTree.setRootVisible(false);
         catalogTree.setShowsRootHandles(true);
         catalogTree.getEmptyText().clear();
@@ -1111,6 +1125,7 @@ public class DocViewWindowPanel extends SimpleToolWindowPanel implements Disposa
             catalogTree.removeMouseListener(listener);
         }
         catalogTree.setUI(null);
+        catalogTree.setCellRenderer(null);
         Container parent = catalogTree.getParent();
         if (parent != null) {
             parent.remove(catalogTree);

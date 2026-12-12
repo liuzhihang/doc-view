@@ -6,6 +6,7 @@ import com.intellij.util.Alarm;
 import com.intellij.openapi.util.Disposer;
 import com.intellij.openapi.wm.ToolWindow;
 import com.intellij.testFramework.fixtures.LightJavaCodeInsightFixtureTestCase;
+import com.intellij.ui.SimpleTextAttributes;
 import com.intellij.ui.treeStructure.SimpleTree;
 import com.liuzhihang.doc.view.DocViewBundle;
 import com.liuzhihang.doc.view.service.document.ProjectDocumentData.EntryData;
@@ -17,6 +18,7 @@ import javax.swing.DefaultListModel;
 import javax.swing.JButton;
 import javax.swing.JList;
 import javax.swing.event.TreeExpansionListener;
+import javax.swing.tree.DefaultMutableTreeNode;
 import javax.swing.tree.DefaultTreeModel;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
@@ -99,6 +101,32 @@ public final class ApiTreeRefreshTest extends LightJavaCodeInsightFixtureTestCas
         assertEquals(0, showCalls.get());
     }
 
+    public void testSecondaryCatalogTextFollowsSelectionAndRestoresItsStyle() throws Exception {
+        SimpleTree tree = (SimpleTree) field("catalogTree");
+        var type = myFixture.addClass("package demo; /** Customers */ public class UsersController {}");
+        var row = new DefaultMutableTreeNode(new ClassNode(new RootNode(), type, "demo"));
+        var renderer = tree.getRenderer();
+        for (boolean selected : new boolean[]{false, true, false}) {
+            renderer.getTreeCellRendererComponent(tree, row, selected, false, false, 0, false);
+            var parts = renderer.iterator();
+            int secondary = 0;
+            while (parts.hasNext()) {
+                String text = parts.next().trim();
+                if (!text.equals("demo") && !text.equals("Customers")) continue;
+                secondary++;
+                var attributes = parts.getTextAttributes();
+                assertEquals(text.equals("demo"), (attributes.getStyle() & SimpleTextAttributes.STYLE_SMALLER) != 0);
+                if (selected) {
+                    assertTrue("Selected " + text + " must inherit the tree selection foreground",
+                            attributes.getFgColor() == null || attributes.getFgColor().equals(renderer.getForeground()));
+                } else {
+                    assertEquals(SimpleTextAttributes.GRAYED_ATTRIBUTES.getFgColor(), attributes.getFgColor());
+                }
+            }
+            assertEquals(2, secondary);
+        }
+    }
+
     public void testDisposeDetachesCatalogTreeAndReleasesItsModel() throws Exception {
         SimpleTree tree = (SimpleTree) field("catalogTree");
         Object originalModel = tree.getModel();
@@ -112,6 +140,7 @@ public final class ApiTreeRefreshTest extends LightJavaCodeInsightFixtureTestCas
 
         assertTrue("Disposal must replace the Doc View model", tree.getModel() instanceof DefaultTreeModel);
         assertNotSame("The disposed plugin model must no longer be held by JTree", originalModel, tree.getModel());
+        assertNull("The disposed tree must release its renderer", tree.getCellRenderer());
         assertNull("The disposed tree must no longer retain its panel through the component parent", tree.getParent());
         assertEquals("A disposed catalog tree must not retain listeners that cache node paths",
                 0, tree.getMouseListeners().length);

@@ -56,6 +56,12 @@ public final class ProjectDocumentExporter {
     private static final long MAX_INDEX_BYTES = 32 * 1024 * 1024;
     private final ExportObserver observer;
 
+    /** A bounded, in-memory label hint only. Ownership and body checks still run on the export and query paths. */
+    public static ProjectDocumentIdentity pageIdentityForDisplay(CharSequence text) {
+        Matcher marker = PAGE_MARKER.matcher(text).region(0, Math.min(text.length(), 8192));
+        return marker.find() ? ProjectDocumentIdentity.decode(marker.group(1)) : null;
+    }
+
     public ProjectDocumentExporter() {
         this(new ExportObserver() {
         });

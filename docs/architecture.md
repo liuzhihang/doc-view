@@ -62,13 +62,14 @@
 - `ProjectDocumentSnapshotService` / `ProjectDocumentExporter`：后台 read action 内复用生成器和模板，捕获不带 PSI 的 Markdown 与结构化详情；离开 read action 后预检、暂存并逐文件原子发布，最终 `index.json` 是提交点。
 - `ProjectDocumentIndexService`：只读固定项目目录的 JSON 文档库，验证版本、路径、身份和 hash；提供状态、搜索分页、详情及 Markdown 读取。查询不扫描 PSI。
 - `IntegrationCredentialService`：按项目和平台隔离的 PasswordSafe 访问；普通项目状态不保存新密钥。
+- `ProjectDocumentTabTitleProvider` 通过 `editorTabTitleProvider` 为当前项目接口页提供短标签。它只比对已缓存文档的 v1 首行身份与文件名，读取范围限于前 8192 个字符。不触发磁盘读取、PSI 扫描或索引加载，不参与所有权、正文完整性或新鲜度判断。
 - `DocViewWelcomeService` / `DocViewWelcomeEditorProvider`：每个项目复用一个欢迎/更新编辑器；正文使用随包 HTML/CSS 资源，完整用户指南由 GitHub 维护。
 
 ## 配置与扩展
 
 主要配置通过 `PersistentStateComponent` 持久化：`Settings`、`WindowSettings`、`TemplateSettings`、`YApiSettings`、`ShowDocSettings`、`YuQueSettings`。配置字段变化必须定义新版默认值、必要的重新配置说明、缓存失效和 UI 保存/取消行为；按[版本演进策略](intellij-compatibility.md#版本演进策略)不增加旧字段适配或跨版本迁移。
 
-`plugin.xml` 注册 service、startup activity、line marker、settings、tool window、notification、definitions scoped search 和 actions。修改 descriptor 或 extension 必须参考 [IntelliJ 兼容性](intellij-compatibility.md) 并运行相应验证。
+`plugin.xml` 注册 service、startup activity、line marker、settings、tool window、editor tab title provider、notification、definitions scoped search 和 actions。修改 descriptor 或 extension 必须参考 [IntelliJ 兼容性](intellij-compatibility.md) 并运行相应验证。
 
 配置按常规行为、生成规则、模板与输出、平台集成组织，仍使用项目级状态。凭据保留、替换和清除在 PasswordSafe 操作成功后才提交同页普通字段；未应用的密钥草稿不进入持久化状态。版本提醒是应用级偏好。旧 XML 凭据不做自动迁移或主动清理。
 

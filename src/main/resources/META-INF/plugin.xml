@@ -100,6 +100,8 @@
         <search.optionContributor implementation="com.liuzhihang.doc.view.config.DocViewSearchableOptionContributor"/>
         <iconMapper mappingFile="DocViewIconMappings.json"/>
 
+        <editorTabTitleProvider implementation="com.liuzhihang.doc.view.provider.ProjectDocumentTabTitleProvider"/>
+
         <toolWindow id="Doc View"
                     icon="DocViewIcons.DOC_VIEW_TOOL_WINDOW"
                     anchor="left"

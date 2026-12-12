@@ -1,12 +1,15 @@
 package com.liuzhihang.doc.view.service.export;
 
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Objects;
@@ -39,7 +42,7 @@ public final class ProjectDocumentIdentity implements Comparable<ProjectDocument
             throw new IllegalArgumentException("parameterTypes must not contain blank values");
         }
         this.canonicalBytes = encodeCanonicalIdentity();
-        this.canonicalForm = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(canonicalBytes);
+        this.canonicalForm = Base64.getUrlEncoder().withoutPadding().encodeToString(canonicalBytes);
         this.sha256 = sha256(canonicalBytes);
     }
 
@@ -115,6 +118,31 @@ public final class ProjectDocumentIdentity implements Comparable<ProjectDocument
         } catch (IOException impossible) {
             throw new IllegalStateException("Could not encode project document identity", impossible);
         }
+    }
+
+    static ProjectDocumentIdentity decode(String encoded) {
+        try (var input = new DataInputStream(new ByteArrayInputStream(Base64.getUrlDecoder().decode(encoded)))) {
+            if (input.readInt() != 1) return null;
+            String module = readString(input);
+            String source = readString(input);
+            String type = readString(input);
+            String method = readString(input);
+            int count = input.readInt();
+            if (count < 0 || count > 255) return null;
+            List<String> parameters = new ArrayList<>(count);
+            for (int i = 0; i < count; i++) parameters.add(readString(input));
+            if (input.available() != 0) return null;
+            ProjectDocumentIdentity id = of(module, source, type, method, parameters);
+            return encoded.equals(id.canonicalForm()) ? id : null;
+        } catch (IOException | IllegalArgumentException invalidIdentity) {
+            return null;
+        }
+    }
+
+    private static String readString(DataInputStream input) throws IOException {
+        int length = input.readInt();
+        if (length <= 0 || length > input.available()) throw new IOException("Invalid identity field length");
+        return new String(input.readNBytes(length), StandardCharsets.UTF_8);
     }
 
     private static void writeString(DataOutputStream output, String value) throws IOException {
