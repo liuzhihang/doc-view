@@ -2,6 +2,7 @@ package com.liuzhihang.doc.view.ui.window;
 
 import com.intellij.diff.DiffManager;
 import com.intellij.diff.requests.SimpleDiffRequest;
+import com.intellij.ide.ActivityTracker;
 import com.intellij.ide.util.treeView.AbstractTreeStructure;
 import com.intellij.ide.util.treeView.NodeRenderer;
 import com.intellij.icons.AllIcons;
@@ -521,6 +522,7 @@ public class DocViewWindowPanel extends SimpleToolWindowPanel implements Disposa
         rememberSearchPosition();
         getToolbar().setVisible(false);
         ((CardLayout) centerCards.getLayout()).show(centerCards, SEARCH_CARD);
+        ActivityTracker.getInstance().inc();
         searchField.requestFocusInWindow();
         searchDocuments(null, false);
     }
@@ -533,6 +535,8 @@ public class DocViewWindowPanel extends SimpleToolWindowPanel implements Disposa
         clearSearchPage();
         ((CardLayout) centerCards.getLayout()).show(centerCards, CATALOG_CARD);
         getToolbar().setVisible(true);
+        // Accessible button presses can skip the input event that invalidates cached action data.
+        ActivityTracker.getInstance().inc();
         updateProjectStatusDetail("");
         catalogTree.requestFocusInWindow();
     }
@@ -1430,6 +1434,7 @@ public class DocViewWindowPanel extends SimpleToolWindowPanel implements Disposa
             setCatalogStatus(DocViewBundle.message("catalog.status.failed"));
         } else {
             rootNode = result;
+            ActivityTracker.getInstance().inc();
             setCatalogStatus("");
             if (result.getChildCount() == 0) {
                 catalogTree.getEmptyText().setText(DocViewBundle.message("catalog.status.empty"));

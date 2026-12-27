@@ -1,5 +1,6 @@
 package com.liuzhihang.doc.view.ui.window;
 
+import com.intellij.ide.ActivityTracker;
 import com.intellij.openapi.Disposable;
 import com.intellij.openapi.progress.EmptyProgressIndicator;
 import com.intellij.util.Alarm;
@@ -54,6 +55,15 @@ public final class ApiTreeRefreshTest extends LightJavaCodeInsightFixtureTestCas
         } finally {
             super.tearDown();
         }
+    }
+
+    public void testPublishedRootInvalidatesThePreviousToolbarContext() throws Exception {
+        RootNode replacement = new RootNode();
+        long request = begin();
+        int before = ActivityTracker.getInstance().getCount();
+        finish(request, replacement, null, false);
+        assertSame(replacement, field("rootNode"));
+        assertTrue("Publishing a new tree must invalidate cached actions", ActivityTracker.getInstance().getCount() != before);
     }
 
     public void testLatestRefreshWinsAndOldErrorsCannotReplaceItsState() throws Exception {

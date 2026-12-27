@@ -1,5 +1,6 @@
 package com.liuzhihang.doc.view.ui.window;
 
+import com.intellij.ide.ActivityTracker;
 import com.intellij.openapi.Disposable;
 import com.intellij.openapi.actionSystem.ActionPlaces;
 import com.intellij.openapi.actionSystem.ActionUiKind;
@@ -191,6 +192,25 @@ public final class ProjectDocumentLibraryUiStateTest extends LightJavaCodeInsigh
         });
         awaitStatus(DocViewBundle.message("project.library.search.ready", 1, 1));
         assertTrue(java.util.Arrays.equals(original, Files.readAllBytes(documentRoot.resolve("index.json"))));
+    }
+
+    public void testToolbarContextFollowsSearchAndReturnWithoutAnotherInputEvent() throws Exception {
+        EdtTestUtil.runInEdtAndWait(() -> {
+            var activity = ActivityTracker.getInstance();
+            var catalog = panelData();
+            assertNotNull(catalog.get(DocViewDataKeys.WINDOW_ROOT_NODE));
+            int catalogActivity = activity.getCount();
+            panel.showProjectSearch();
+            int searchActivity = activity.getCount();
+            assertFalse(panelData().containsKey(DocViewDataKeys.WINDOW_ROOT_NODE));
+
+            panel.showCatalog();
+            assertTrue("Returning from search must invalidate the search context", activity.getCount() != searchActivity);
+            assertTrue("Search must invalidate the catalog context", searchActivity != catalogActivity);
+            var restored = panelData();
+            assertSame(catalog.get(DocViewDataKeys.WINDOW_ROOT_NODE), restored.get(DocViewDataKeys.WINDOW_ROOT_NODE));
+            assertSame(panel.getToolbar(), restored.get(DocViewDataKeys.WINDOW_TOOLBAR));
+        });
     }
 
     private Map<Object, Object> panelData() {
