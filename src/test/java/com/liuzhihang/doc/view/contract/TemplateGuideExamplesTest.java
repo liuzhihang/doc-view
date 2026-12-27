@@ -34,6 +34,7 @@ public final class TemplateGuideExamplesTest extends LightJavaCodeInsightFixture
         DocView doc = sample();
         DocViewData data = new DocViewData(getProject(), doc);
         assertEquals("# 查询用户", VelocityUtils.render(snippetAfter("## 示例一："), data).strip());
+        assertEquals("## 查询用户", VelocityUtils.render(snippetAfter("如果预览中缺少二级标题"), data).strip());
         String table = VelocityUtils.render(snippetAfter("## 示例二："), data);
         assertTrue(table, table.contains("|id|String|用户编号|"));
         assertFalse(table, table.contains("${"));

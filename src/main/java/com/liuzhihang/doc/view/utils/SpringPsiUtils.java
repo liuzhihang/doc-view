@@ -57,6 +57,10 @@ import static com.liuzhihang.doc.view.constant.MethodConstant.PUT;
  */
 public class SpringPsiUtils extends ParamPsiUtils {
 
+    private static final Set<String> OTHER_BINDINGS = Set.of(SpringConstant.COOKIE_VALUE,
+            SpringConstant.REQUEST_ATTRIBUTE, SpringConstant.SESSION_ATTRIBUTE, SpringConstant.MATRIX_VARIABLE,
+            SpringConstant.REQUEST_PART);
+
     /**
      * 检查类或者接口是否是 Spring 接口
      *
@@ -119,145 +123,88 @@ public class SpringPsiUtils extends ParamPsiUtils {
 
     @NotNull
     public static String method(PsiMethod psiMethod) {
-
-        String method;
-
-        if (AnnotationUtil.isAnnotated(psiMethod, SpringConstant.GET_MAPPING, 0)) {
-            method = GET;
-        } else if (AnnotationUtil.isAnnotated(psiMethod, SpringConstant.POST_MAPPING, 0)) {
-            method = POST;
-        } else if (AnnotationUtil.isAnnotated(psiMethod, SpringConstant.PUT_MAPPING, 0)) {
-            method = PUT;
-        } else if (AnnotationUtil.isAnnotated(psiMethod, SpringConstant.DELETE_MAPPING, 0)) {
-            method = DELETE;
-        } else if (AnnotationUtil.isAnnotated(psiMethod, SpringConstant.PATCH_MAPPING, 0)) {
-            method = PATCH;
-        } else if (AnnotationUtil.isAnnotated(psiMethod, SpringConstant.REQUEST_MAPPING, 0)) {
-            PsiAnnotation annotation = AnnotationUtil.findAnnotation(psiMethod, SpringConstant.REQUEST_MAPPING);
-            if (annotation == null) {
-                method = GET;
-            } else {
-                PsiAnnotationMemberValue methodValue = annotation.findAttributeValue("method");
-                if (methodValue instanceof PsiArrayInitializerMemberValue array) {
-                    PsiAnnotationMemberValue[] values = array.getInitializers();
-                    methodValue = values.length == 0 ? null : values[0];
-                }
-                if (methodValue instanceof PsiReferenceExpression reference) {
-                    method = reference.getReferenceName();
-                } else {
-                    String value = AnnotationUtil.getStringAttributeValue(annotation, "method");
-                    method = value == null ? GET : value;
-                }
-                if (StringUtils.isBlank(method)) {
-                    method = GET;
-                }
-            }
-        } else {
-            method = GET;
+        PsiAnnotation mapping = AnnotationUtil.findAnnotation(psiMethod, SpringConstant.MAPPING_ANNOTATIONS);
+        if (mapping == null) {
+            return GET;
         }
-
-        return method.toUpperCase();
+        List<String> methods = mappingMethods(mapping);
+        PsiClass owner = psiMethod.getContainingClass();
+        PsiAnnotation parent = methods.isEmpty() && owner != null
+                ? AnnotationUtil.findAnnotation(owner, SpringConstant.REQUEST_MAPPING) : null;
+        return StringUtils.defaultIfBlank(effectiveMethod(mappingMethods(parent), methods), GET);
     }
 
-    /**
-     * 从类注解中解析出请求路径
-     *
-     * @param psiClass  类
-     * @param psiMethod 方法
-     * @return 路径, 路径开头为 /
-     * @see SpringPsiUtils#path(PsiAnnotation)
-     */
+    /** Preserve all declarations so HTTP generation can reject ambiguous mappings. */
+    public static List<String> mappingMethods(PsiAnnotation mapping) {
+        if (mapping == null) {
+            return List.of();
+        }
+        String fixed = switch (mapping.getQualifiedName()) {
+            case SpringConstant.GET_MAPPING -> GET;
+            case SpringConstant.POST_MAPPING -> POST;
+            case SpringConstant.PUT_MAPPING -> PUT;
+            case SpringConstant.DELETE_MAPPING -> DELETE;
+            case SpringConstant.PATCH_MAPPING -> PATCH;
+            case null, default -> null;
+        };
+        if (fixed != null) {
+            return List.of(fixed);
+        }
+        PsiAnnotationMemberValue value = mapping.findDeclaredAttributeValue("method");
+        if (value == null) {
+            return List.of();
+        }
+        PsiAnnotationMemberValue[] items = value instanceof PsiArrayInitializerMemberValue array
+                ? array.getInitializers() : new PsiAnnotationMemberValue[]{value};
+        List<String> names = new ArrayList<>(items.length);
+        for (PsiAnnotationMemberValue item : items) {
+            ProgressManager.checkCanceled();
+            String name = item instanceof PsiReferenceExpression reference ? reference.getReferenceName()
+                    : constantString(item);
+            names.add(StringUtils.defaultString(name));
+        }
+        return names;
+    }
+
+    public static String effectiveMethod(List<String> classMethods, List<String> methodMethods) {
+        List<String> methods = methodMethods.isEmpty() ? classMethods : methodMethods;
+        return methods.isEmpty() ? "" : methods.getFirst().toUpperCase(Locale.ROOT);
+    }
+
     @NotNull
     public static String path(PsiClass psiClass, @NotNull PsiMethod psiMethod) {
-
-        String classPath = classPath(psiClass);
-        String methodPath = methodPath(psiMethod);
-
-        if (StringUtils.isBlank(classPath)) {
-            return methodPath;
-        }
-
-        if (StringUtils.isBlank(methodPath)) {
-            return classPath;
-        }
-
-        // 拼接最终结果
-        return classPath + methodPath;
+        return joinPath(classPath(psiClass), methodPath(psiMethod));
     }
 
-    /**
-     * 获取类的路径, 比如 @RequestMapping("/xxx")
-     *
-     * @param psiClass 类
-     * @return 路径
-     */
     @NotNull
     public static String classPath(PsiClass psiClass) {
         String mappingPath = path(AnnotationUtil.findAnnotation(psiClass, SpringConstant.REQUEST_MAPPING));
-        String feignPath = normalizePath(firstDeclaredPath(
-                AnnotationUtil.findAnnotation(psiClass, SpringConstant.FEIGN_CLIENT), "path"));
-        if (StringUtils.isBlank(feignPath)) {
-            return mappingPath;
-        }
-        return StringUtils.isBlank(mappingPath) ? feignPath : feignPath + mappingPath;
+        String feignPath = firstDeclaredString(
+                AnnotationUtil.findAnnotation(psiClass, SpringConstant.FEIGN_CLIENT), "path");
+        return joinPath(feignPath, mappingPath);
     }
 
-    /**
-     * 根据方法获取请求路径, 就是方法注解中写的路径
-     *
-     * @param psiMethod 方法
-     * @return 请求方式
-     */
     public static String methodPath(PsiMethod psiMethod) {
-
-        String url = "";
-
-        // 是否包含 Spring xxxMapping 注解
-        if (AnnotationUtil.isAnnotated(psiMethod, SpringConstant.MAPPING_ANNOTATIONS, 0)) {
-            url = path(AnnotationUtil.findAnnotation(psiMethod, SpringConstant.MAPPING_ANNOTATIONS));
-        }
-        return url;
+        return path(AnnotationUtil.findAnnotation(psiMethod, SpringConstant.MAPPING_ANNOTATIONS));
     }
 
-    /**
-     * 从注解中解析路径, 路径结构都为 /xxx
-     * <p>
-     * 开头为 /
-     * 结束没有 /
-     * 空时为 ""
-     *
-     * @param annotation 需要解析路径的注解, 可能是 xxxController 也可能是 xxxMapping
-     * @return 注解 value 字段对应的路径
-     */
-    @NotNull
     private static String path(PsiAnnotation annotation) {
-        if (annotation == null) {
-            return "";
-        }
-        String path = firstDeclaredPath(annotation, "value");
-        if (path == null) {
-            path = firstDeclaredPath(annotation, "path");
-        }
-        if (path != null) {
-            return normalizePath(path);
-        }
-        return "";
+        String value = firstDeclaredString(annotation, "value");
+        return normalizePath(StringUtils.isBlank(value) ? firstDeclaredString(annotation, "path") : value);
+    }
+
+    /** Trim only the boundary between path segments. A final slash is part of the route. */
+    public static String joinPath(String prefix, String suffix) {
+        String left = normalizePath(prefix);
+        String right = normalizePath(suffix);
+        return right.isEmpty() ? left : StringUtils.stripEnd(left, "/") + right;
     }
 
     private static String normalizePath(String path) {
-        if (StringUtils.isBlank(path)) {
-            return "";
-        }
-        if (!path.startsWith("/")) {
-            path = "/" + path;
-        }
-        if (path.endsWith("/")) {
-            path = path.substring(0, path.length() - 1);
-        }
-        return path;
+        return StringUtils.isBlank(path) ? "" : "/" + StringUtils.stripStart(path.trim(), "/");
     }
 
-    private static String firstDeclaredPath(PsiAnnotation annotation, String attribute) {
+    private static String firstDeclaredString(PsiAnnotation annotation, String attribute) {
         if (annotation == null) {
             return null;
         }
@@ -269,7 +216,11 @@ public class SpringPsiUtils extends ParamPsiUtils {
         if (value == null) {
             return null;
         }
-        Object evaluated = JavaPsiFacade.getInstance(annotation.getProject())
+        return constantString(value);
+    }
+
+    private static String constantString(PsiAnnotationMemberValue value) {
+        Object evaluated = JavaPsiFacade.getInstance(value.getProject())
                 .getConstantEvaluationHelper().computeConstantExpression(value);
         return evaluated instanceof String text ? text : null;
     }
@@ -331,20 +282,12 @@ public class SpringPsiUtils extends ParamPsiUtils {
      */
     @NotNull
     public static List<Header> buildHeader(@NotNull PsiMethod psiMethod) {
+        return buildHeader(psiMethod, contentType(psiMethod), method(psiMethod));
+    }
+
+    public static List<Header> buildHeader(@NotNull PsiMethod psiMethod, @NotNull ContentTypeEnum contentType,
+                                            @NotNull String requestMethod) {
         List<Header> list = new ArrayList<>();
-
-        // 保留 DocView 的 FORM 兼容类型，但不把无 body 的 GET/HEAD 推断为表单请求头。
-        ContentTypeEnum contentType = contentType(psiMethod);
-        String requestMethod = method(psiMethod);
-        if (contentType == ContentTypeEnum.JSON
-                || (!GET.equals(requestMethod) && !HEAD.equals(requestMethod))) {
-            Header contentTypeHeader = new Header();
-            contentTypeHeader.setRequired(true);
-            contentTypeHeader.setName(contentType.getKey());
-            contentTypeHeader.setValue(contentType.getValue());
-            list.add(contentTypeHeader);
-        }
-
         // 判断有无 @Header 注解的参数
         PsiParameter[] parameters = psiMethod.getParameterList().getParameters();
 
@@ -364,7 +307,9 @@ public class SpringPsiUtils extends ParamPsiUtils {
 
             Header header = new Header();
             header.setRequired(isParameterRequired(parameter));
-            header.setName(parameterName(parameter));
+            String alias = bindingAlias(parameter);
+            header.setName(parameterName(parameter, alias));
+            header.setBindingName(StringUtils.defaultIfBlank(alias, parameter.getName()));
 
             String description = parameterMetadata(parameter, "description");
             if (description != null) {
@@ -378,7 +323,48 @@ public class SpringPsiUtils extends ParamPsiUtils {
 
             list.add(header);
         }
+
+        if (list.stream().noneMatch(header -> contentType.getKey().equalsIgnoreCase(header.getName()))
+                && (contentType == ContentTypeEnum.JSON || hasFormBody(psiMethod, requestMethod))) {
+            Header inferred = new Header();
+            inferred.setRequired(true);
+            inferred.setName(contentType.getKey());
+            inferred.setValue(contentType.getValue());
+            list.addFirst(inferred);
+        }
         return list;
+    }
+
+    private static boolean hasFormBody(PsiMethod method, String requestMethod) {
+        if (GET.equals(requestMethod) || HEAD.equals(requestMethod)) {
+            return false;
+        }
+        boolean requestParam = false;
+        for (PsiParameter parameter : method.getParameterList().getParameters()) {
+            ProgressManager.checkCanceled();
+            if (AnnotationUtil.isAnnotated(parameter, SpringConstant.REQUEST_HEADER, 0)
+                    || AnnotationUtil.isAnnotated(parameter, SpringConstant.PATH_VARIABLE, 0)
+                    || DocViewUtils.isExcludeParameter(parameter)) {
+                continue;
+            }
+            if (AnnotationUtil.isAnnotated(parameter, SpringConstant.REQUEST_PARAM, 0)) {
+                requestParam = true;
+            } else if (!AnnotationUtil.isAnnotated(parameter, OTHER_BINDINGS, 0)) {
+                // The legacy unannotated form object still contributes a body.
+                return true;
+            }
+        }
+        return requestParam && consumesForm(method);
+    }
+
+    private static boolean consumesForm(PsiMethod method) {
+        String consumes = firstDeclaredString(AnnotationUtil.findAnnotation(method, SpringConstant.MAPPING_ANNOTATIONS),
+                "consumes");
+        PsiClass owner = method.getContainingClass();
+        if (StringUtils.isBlank(consumes) && owner != null) {
+            consumes = firstDeclaredString(AnnotationUtil.findAnnotation(owner, SpringConstant.REQUEST_MAPPING), "consumes");
+        }
+        return ContentTypeEnum.FORM.getValue().equalsIgnoreCase(StringUtils.trim(StringUtils.substringBefore(consumes, ";")));
     }
 
     /**
@@ -480,13 +466,18 @@ public class SpringPsiUtils extends ParamPsiUtils {
      * @return 参数
      */
     public static List<Param> buildFormParam(PsiMethod psiMethod) {
+        return buildFormParam(psiMethod, method(psiMethod), contentType(psiMethod));
+    }
 
+    public static List<Param> buildFormParam(PsiMethod psiMethod, String requestMethod, ContentTypeEnum contentType) {
         if (!psiMethod.hasParameters()) {
             return null;
         }
 
         PsiParameter[] parameters = psiMethod.getParameterList().getParameters();
 
+        boolean mayHaveForm = contentType == ContentTypeEnum.FORM && !GET.equals(requestMethod) && !HEAD.equals(requestMethod);
+        boolean explicitForm = mayHaveForm && consumesForm(psiMethod);
         Set<String> paramNameSet = new HashSet<>();
         List<Param> list = new ArrayList<>();
         for (PsiParameter parameter : parameters) {
@@ -512,16 +503,22 @@ public class SpringPsiUtils extends ParamPsiUtils {
                 continue;
             }
 
+            Param.Location location = Param.Location.QUERY;
+            if (AnnotationUtil.isAnnotated(parameter, SpringConstant.PATH_VARIABLE, 0)) {
+                location = Param.Location.PATH;
+            } else if (AnnotationUtil.isAnnotated(parameter, OTHER_BINDINGS, 0)) {
+                location = Param.Location.OMITTED;
+            } else if (mayHaveForm && (explicitForm || !AnnotationUtil.isAnnotated(parameter, SpringConstant.REQUEST_PARAM, 0))) {
+                location = Param.Location.FORM;
+            }
             PsiType type = parameter.getType();
-
-            if (type instanceof PsiPrimitiveType || FieldTypeConstant.FIELD_TYPE.containsKey(type.getPresentableText())) {
-                list.add(buildPramFromParameter(psiMethod, parameter));
-            } else if (InheritanceUtil.isInheritor(type, "org.springframework.core.io.InputStreamSource")) {
-                list.add(buildPramFromParameter(psiMethod, parameter));
-            } else if (InheritanceUtil.isInheritor(type, CommonClassNames.JAVA_UTIL_COLLECTION)) {
-                list.add(buildPramFromParameter(psiMethod, parameter));
-            } else if (InheritanceUtil.isInheritor(type, CommonClassNames.JAVA_UTIL_MAP)) {
-                list.add(buildPramFromParameter(psiMethod, parameter));
+            if (type instanceof PsiPrimitiveType || FieldTypeConstant.FIELD_TYPE.containsKey(type.getPresentableText())
+                    || InheritanceUtil.isInheritor(type, "org.springframework.core.io.InputStreamSource")
+                    || InheritanceUtil.isInheritor(type, CommonClassNames.JAVA_UTIL_COLLECTION)
+                    || InheritanceUtil.isInheritor(type, CommonClassNames.JAVA_UTIL_MAP)) {
+                Param param = buildPramFromParameter(psiMethod, parameter);
+                param.setLocation(location);
+                list.add(param);
             } else {
                 PsiClass fieldClass = PsiUtil.resolveClassInClassTypeOnly(type);
                 if (fieldClass == null) {
@@ -536,7 +533,9 @@ public class SpringPsiUtils extends ParamPsiUtils {
                         continue;
                     }
                     if (field.getType() instanceof PsiPrimitiveType || FieldTypeConstant.FIELD_TYPE.containsKey(field.getType().getPresentableText())) {
-                        list.add(buildPramFromField(field));
+                        Param param = buildPramFromField(field);
+                        param.setLocation(location);
+                        list.add(param);
                     }
 
                 }
@@ -568,7 +567,9 @@ public class SpringPsiUtils extends ParamPsiUtils {
 
         Param param = new Param();
         param.setRequired(isParameterRequired(parameter));
-        param.setName(parameterName(parameter));
+        String alias = bindingAlias(parameter);
+        param.setName(parameterName(parameter, alias));
+        param.setBindingName(StringUtils.defaultIfBlank(alias, parameter.getName()));
         param.setType(parameter.getType().getPresentableText());
 
         String description = parameterMetadata(parameter, "description");
@@ -593,7 +594,13 @@ public class SpringPsiUtils extends ParamPsiUtils {
         return param;
     }
 
-    private static String parameterName(PsiParameter parameter) {
+    private static String parameterName(PsiParameter parameter, String alias) {
+        if (alias != null) return alias;
+        String openApiName = parameterMetadata(parameter, "name");
+        return openApiName == null ? parameter.getName() : openApiName;
+    }
+
+    private static String bindingAlias(PsiParameter parameter) {
         PsiAnnotation springAnnotation = springBindingAnnotation(parameter);
         if (springAnnotation != null) {
             String springName = AnnotationUtil.getStringAttributeValue(springAnnotation, "name");
@@ -611,9 +618,7 @@ public class SpringPsiUtils extends ParamPsiUtils {
                 return springValue;
             }
         }
-
-        String openApiName = parameterMetadata(parameter, "name");
-        return openApiName == null ? parameter.getName() : openApiName;
+        return null;
     }
 
     private static String parameterMetadata(PsiParameter parameter, String attributeName) {

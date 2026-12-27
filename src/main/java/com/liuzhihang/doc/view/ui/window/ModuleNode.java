@@ -1,15 +1,18 @@
 package com.liuzhihang.doc.view.ui.window;
 
 import com.intellij.icons.AllIcons;
+import com.intellij.ide.projectView.PresentationData;
 import com.intellij.openapi.module.Module;
 import com.intellij.openapi.progress.ProgressManager;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.NlsSafe;
+import com.intellij.openapi.util.text.StringUtil;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.psi.PsiClass;
 import com.intellij.psi.PsiFile;
 import com.intellij.psi.search.GlobalSearchScope;
 import com.intellij.psi.search.searches.AllClassesSearch;
+import com.intellij.ui.SimpleTextAttributes;
 import com.intellij.ui.treeStructure.SimpleNode;
 import com.liuzhihang.doc.view.config.Settings;
 import com.liuzhihang.doc.view.dto.DocView;
@@ -20,8 +23,12 @@ import com.liuzhihang.doc.view.utils.SpringPsiUtils;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedList;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 /**
@@ -38,7 +45,6 @@ public class ModuleNode extends DocViewNode {
         this.module = module;
 
         getTemplatePresentation().setIcon(AllIcons.Nodes.Module);
-        getTemplatePresentation().setPresentableText(getName());
         updateNode(module.getProject());
     }
 
@@ -69,14 +75,23 @@ public class ModuleNode extends DocViewNode {
         psiClasses.addAll(SpringPsiUtils.findDocViewFromModule(module));
 
         List<ClassOrder> orderedClasses = new ArrayList<>(psiClasses.size());
+        Map<String, String> packagePrefixes = new HashMap<>();
+        Set<String> ambiguousNames = new HashSet<>();
         for (PsiClass psiClass : psiClasses) {
             ProgressManager.checkCanceled();
-            String qualifiedName = psiClass.getQualifiedName();
+            String qualifiedName = StringUtil.notNullize(psiClass.getQualifiedName());
+            String name = StringUtil.getShortName(qualifiedName);
+            String packageName = StringUtil.getPackageName(qualifiedName);
+            String previous = packagePrefixes.putIfAbsent(name, packageName);
+            if (previous != null && !previous.equals(packageName)) {
+                ambiguousNames.add(name);
+                packagePrefixes.put(name, StringUtil.commonPrefix(previous, packageName));
+            }
             PsiFile containingFile = psiClass.getContainingFile();
             VirtualFile virtualFile = containingFile == null ? null : containingFile.getVirtualFile();
             String sourcePath = virtualFile != null ? virtualFile.getPath()
                     : containingFile == null ? "" : containingFile.getName();
-            orderedClasses.add(new ClassOrder(psiClass, qualifiedName == null ? "" : qualifiedName,
+            orderedClasses.add(new ClassOrder(psiClass, qualifiedName,
                     sourcePath, psiClass.getTextOffset()));
         }
         orderedClasses.sort(Comparator.comparing(ClassOrder::qualifiedName)
@@ -85,10 +100,23 @@ public class ModuleNode extends DocViewNode {
 
         for (ClassOrder classOrder : orderedClasses) {
             ProgressManager.checkCanceled();
-            ClassNode classNode = new ClassNode(this, classOrder.psiClass());
-            classNodes.add(classNode);
+            String name = StringUtil.getShortName(classOrder.qualifiedName());
+            String hint = "";
+            if (ambiguousNames.contains(name)) {
+                // Keep a segment on both sides even for parent and child packages.
+                int start = packagePrefixes.get(name).lastIndexOf('.') + 1;
+                hint = StringUtil.getPackageName(classOrder.qualifiedName()).substring(start);
+            }
+            classNodes.add(new ClassNode(this, classOrder.psiClass(), hint));
         }
         update();
+    }
+
+    @Override
+    protected void doUpdate(PresentationData presentation) {
+        presentation.clearText();
+        presentation.addText(getName(), SimpleTextAttributes.REGULAR_BOLD_ATTRIBUTES);
+        presentation.addText("  (" + classNodes.size() + ")", SimpleTextAttributes.GRAYED_ATTRIBUTES);
     }
 
     private record ClassOrder(PsiClass psiClass, String qualifiedName, String sourcePath, int sourceOffset) {

@@ -19,11 +19,12 @@ import java.util.ResourceBundle;
 
 public final class ProjectDocumentLibraryUiTest extends LightPlatformTestCase {
 
-    public void testExportMenuContainsFourProjectAndMarkdownActionsWithoutAddingToolbarControls() throws Exception {
+    public void testExportMenuContainsReviewBeforeGenerationWithoutAddingToolbarControls() throws Exception {
         Document descriptor = loadPluginDescriptor();
         Element exportMenu = findById(descriptor, "group", "liuzhihang.doc.tool.window.toolbar.action.export.menu");
         assertEquals(List.of(
                         "action:liuzhihang.doc.tool.window.toolbar.action.export",
+                        "action:liuzhihang.doc.tool.window.toolbar.action.project.review",
                         "action:liuzhihang.doc.tool.window.toolbar.action.project.export",
                         "action:liuzhihang.doc.tool.window.toolbar.action.project.open",
                         "action:liuzhihang.doc.tool.window.toolbar.action.project.search"),
@@ -44,6 +45,8 @@ public final class ProjectDocumentLibraryUiTest extends LightPlatformTestCase {
 
     public void testProjectDocumentActionsAreRegisteredAndLocalizedInEnglishAndChinese() {
         ActionManager manager = ActionManager.getInstance();
+        assertAction(manager, "liuzhihang.doc.tool.window.toolbar.action.project.review",
+                "Review Project Changes…", "查看接口变更…");
         assertAction(manager, "liuzhihang.doc.tool.window.toolbar.action.project.export",
                 "Generate or Update Project Docs", "生成或更新项目文档");
         assertAction(manager, "liuzhihang.doc.tool.window.toolbar.action.project.open",
@@ -80,8 +83,13 @@ public final class ProjectDocumentLibraryUiTest extends LightPlatformTestCase {
                 "project.library.open.failed",
                 "project.library.open.markdown",
                 "project.library.search.query",
+                "project.library.search.short",
+                "project.library.search.filter",
+                "project.library.search.all",
+                "project.library.search.interface",
                 "project.library.search.placeholder",
                 "project.library.search.results",
+                "project.library.opened.short",
                 "project.library.back.catalog")) {
             assertTrue("English bundle is missing " + key, english.containsKey(key));
             assertTrue("Chinese bundle is missing " + key, chinese.containsKey(key));

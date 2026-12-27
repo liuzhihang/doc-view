@@ -5,12 +5,14 @@ import com.intellij.openapi.editor.Document;
 import com.intellij.openapi.editor.Editor;
 import com.intellij.openapi.editor.EditorFactory;
 import com.intellij.openapi.fileTypes.FileTypeManager;
+import com.intellij.openapi.options.ConfigurationException;
 import com.intellij.openapi.project.Project;
 import com.intellij.psi.PsiClass;
 import com.intellij.psi.PsiMethod;
 import com.intellij.testFramework.EdtTestUtil;
 import com.intellij.testFramework.fixtures.LightJavaCodeInsightFixtureTestCase;
 import com.intellij.util.xmlb.XmlSerializer;
+import com.liuzhihang.doc.view.config.Settings;
 import com.liuzhihang.doc.view.config.TemplateConfigurable;
 import com.liuzhihang.doc.view.config.TemplateSettings;
 import com.liuzhihang.doc.view.dto.DocView;
@@ -20,6 +22,9 @@ import com.liuzhihang.doc.view.testsupport.AnnotationStubs;
 import com.liuzhihang.doc.view.ui.TemplateSettingForm;
 import org.jdom.Element;
 
+import javax.swing.JTabbedPane;
+import javax.swing.JTextField;
+import javax.swing.SwingUtilities;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -72,6 +77,80 @@ public final class TemplateSettingsLifecycleTest extends LightJavaCodeInsightFix
             } finally {
                 super.tearDown();
             }
+        }
+    }
+
+    public void testPreviewErrorSelectsTheRightTemplateAndClampsToSavedText() {
+        String spring = "heading\nbody";
+        String dubbo = "#if(";
+        setSavedTemplates(spring, dubbo);
+        EdtTestUtil.runInEdtAndWait(() -> {
+            TemplateConfigurable page = openPageAndReset();
+            TemplateSettingForm form = formFor(page);
+            form.selectWorkspace(true);
+            page.selectTemplateError(FrameworkEnum.DUBBO, 1, 5);
+            JTabbedPane frameworks = (JTabbedPane) SwingUtilities.getAncestorOfClass(JTabbedPane.class,
+                    form.getDubboTemplateEditor().getComponent());
+            JTabbedPane workspace = (JTabbedPane) SwingUtilities.getAncestorOfClass(JTabbedPane.class, frameworks);
+            assertEquals(0, workspace.getSelectedIndex());
+            assertEquals("Dubbo", frameworks.getTitleAt(frameworks.getSelectedIndex()));
+            assertEquals(dubbo.length(), form.getDubboTemplateEditor().getCaretModel().getOffset());
+            page.selectTemplateError(FrameworkEnum.SPRING, 2, 2);
+            assertEquals("Spring", frameworks.getTitleAt(frameworks.getSelectedIndex()));
+            assertEquals(spring.indexOf("body") + 1, form.getSpringTemplateEditor().getCaretModel().getOffset());
+            page.selectTemplateError(FrameworkEnum.SPRING, 200, 80);
+            assertEquals(spring.length(), form.getSpringTemplateEditor().getCaretModel().getOffset());
+            assertFalse(page.isModified());
+            closeWithoutApplying(page);
+            assertEquals(spring, settings.getSpringTemplate());
+            assertEquals(dubbo, settings.getDubboTemplate());
+        });
+    }
+
+    public void testApplyLocatesFirstSyntaxErrorBeforeWritingEitherTemplateOrOutput() {
+        setSavedTemplates("saved A", "saved B");
+        Settings output = Settings.getInstance(project);
+        String savedPrefix = output.getPrefixSymbol2();
+        try {
+            EdtTestUtil.runInEdtAndWait(() -> {
+                TemplateConfigurable page = openPageAndReset();
+                TemplateSettingForm form = formFor(page);
+                JTextField prefix = (JTextField) TemplateActionTestSupport.find(form.createCenterPanel(), "prefixSymbol2Field");
+                prefix.setText(">>");
+                String invalid = "unpublished draft\n#if(";
+                setDocumentText(page, "springTemplateEditor", invalid);
+                setDocumentText(page, "dubboTemplateEditor", invalid);
+                for (String framework : List.of("Spring", "Dubbo")) {
+                    form.selectWorkspace(true);
+                    try {
+                        page.apply();
+                        fail("Invalid " + framework + " syntax must block Apply");
+                    } catch (ConfigurationException expected) {
+                        assertTrue(expected.getMessage(), expected.getMessage().contains(framework));
+                        assertFalse(expected.getMessage().contains("unpublished draft"));
+                    }
+                    var editor = framework.equals("Spring") ? form.getSpringTemplateEditor() : form.getDubboTemplateEditor();
+                    JTabbedPane tabs = (JTabbedPane) SwingUtilities.getAncestorOfClass(JTabbedPane.class, editor.getComponent());
+                    assertEquals(framework, tabs.getTitleAt(tabs.getSelectedIndex()));
+                    assertEquals(0, ((JTabbedPane) SwingUtilities.getAncestorOfClass(JTabbedPane.class, tabs)).getSelectedIndex());
+                    assertEquals(invalid, editor.getDocument().getText());
+                    assertEquals(invalid.length(), editor.getCaretModel().getOffset());
+                    assertEquals("saved A", settings.getSpringTemplate());
+                    assertEquals("saved B", settings.getDubboTemplate());
+                    assertEquals(savedPrefix, output.getPrefixSymbol2());
+                    assertEquals(">>", prefix.getText());
+                    assertTrue(page.isModified());
+                    WriteCommandAction.runWriteCommandAction(project, () -> editor.getDocument().setText("#evaluate(\"#if(\")"));
+                }
+                apply(page);
+                assertEquals("#evaluate(\"#if(\")", settings.getSpringTemplate());
+                assertEquals("#evaluate(\"#if(\")", settings.getDubboTemplate());
+                assertEquals(">>", output.getPrefixSymbol2());
+                assertFalse(page.isModified());
+                closeWithoutApplying(page);
+            });
+        } finally {
+            output.setPrefixSymbol2(savedPrefix);
         }
     }
 

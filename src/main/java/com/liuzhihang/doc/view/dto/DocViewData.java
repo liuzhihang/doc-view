@@ -13,6 +13,7 @@ import org.jetbrains.annotations.NotNull;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Objects;
 import java.util.stream.Collectors;
 
 /**
@@ -329,14 +330,14 @@ public class DocViewData {
             return new ArrayList<>();
         }
 
-        return buildBodyDataList(null, bodyList, "", "");
+        return buildBodyDataList(null, bodyList, "", "", true);
     }
 
     private static List<DocViewParamData> buildBodyDataList(Project project, List<Body> bodyList) {
         if (bodyList == null || bodyList.isEmpty()) {
             return new ArrayList<>();
         }
-        return buildBodyDataList(project, bodyList, "", "");
+        return buildBodyDataList(project, bodyList, "", "", false);
     }
 
     /**
@@ -348,7 +349,7 @@ public class DocViewData {
      */
     @NotNull
     private static List<DocViewParamData> buildBodyDataList(Project project, @NotNull List<Body> bodyList,
-                                                            String prefixSymbol1, String prefixSymbol2) {
+                                                            String prefixSymbol1, String prefixSymbol2, boolean editorDraft) {
 
         List<DocViewParamData> dataList = new ArrayList<>();
 
@@ -360,7 +361,8 @@ public class DocViewData {
             data.setExample(body.getExample());
             data.setRequired(body.getRequired());
             data.setType(body.getType());
-            data.setDesc(StringUtils.isNotBlank(body.getDesc()) ? body.getDesc() : "");
+            // Preserve the literal in the editor, including whitespace when only Required changes.
+            data.setDesc(editorDraft ? Objects.toString(body.getDesc(), "") : StringUtils.defaultIfBlank(body.getDesc(), ""));
 
             data.setVersion(body.getVersion());
             data.setSince(body.getSince());
@@ -377,7 +379,7 @@ public class DocViewData {
 
                 data.setChildList(
                         buildBodyDataList(settingsProject, body.getChildList(), settings.getPrefixSymbol1(),
-                                prefixSymbol2 + settings.getPrefixSymbol2()));
+                                prefixSymbol2 + settings.getPrefixSymbol2(), editorDraft));
             }
             dataList.add(data);
         }

@@ -29,8 +29,7 @@ public class PreviewRightExportAction extends AnAction {
         if (popup == null || project == null || currentDocView == null || currentMarkdownText == null) {
             return;
         }
-        popup.cancel();
-        ExportUtils.exportMarkdown(project, currentDocView.getName(), currentMarkdownText);
+        ExportUtils.exportMarkdown(project, popup.getContent(), currentDocView.getName(), currentMarkdownText);
     }
 
 }

@@ -31,13 +31,19 @@ public final class ProjectDocumentCancellationPublicationTest extends TestCase {
         }
     }
 
+    public void testFirstGenerationCanceledBeforeEachMoveLeavesNoIndexAndAllowsRetry() throws Exception {
+        checkCancellationBeforeMove(false);
+    }
+
     public void testCancelBeforeEachMovePreservesCommitAndReportsPublishedPrefix() throws Exception {
+        checkCancellationBeforeMove(true);
+    }
+
+    private void checkCancellationBeforeMove(boolean existing) throws Exception {
         for (int stopBefore = 1; stopBefore <= 4; stopBefore++) {
             Path run = Files.createDirectory(root.resolve("run-" + stopBefore));
-            ProjectDocumentSnapshot updated = snapshotWithAdditionalPage();
-            new ProjectDocumentExporter().export(run, snapshot,
-                    new ProjectDocumentExporterTest.TestProgressIndicator());
-            byte[] previousIndex = Files.readAllBytes(run.resolve("docs/doc-view/index.json"));
+            ProjectDocumentSnapshot updated = existing ? snapshotWithAdditionalPage() : snapshot;
+            byte[] previousIndex = existing ? publishInitialSnapshot(run) : null;
             var indicator = new ProjectDocumentExporterTest.TestProgressIndicator();
             AtomicInteger moves = new AtomicInteger();
             int boundary = stopBefore;
@@ -58,22 +64,27 @@ public final class ProjectDocumentCancellationPublicationTest extends TestCase {
                 assertTrue(partial.getCause() instanceof ProcessCanceledException);
                 assertTrue(partial.temporaryPaths().isEmpty());
             }
-            assertArrayEquals("The old index stays the commit pointer until the final JSON replacement",
-                    previousIndex, Files.readAllBytes(run.resolve("docs/doc-view/index.json")));
+            assertUnchangedIndex(run, previousIndex);
             assertNoTemps(run);
             new ProjectDocumentExporter().export(run, updated, new ProjectDocumentExporterTest.TestProgressIndicator());
-            assertEquals(2, ProjectDocumentFormat.readIndex(Files.readAllBytes(
+            assertEquals(existing ? 2 : 1, ProjectDocumentFormat.readIndex(Files.readAllBytes(
                     run.resolve("docs/doc-view/index.json"))).entries().size());
         }
     }
 
+    public void testFirstGenerationCanceledAfterEachNonFinalMoveLeavesNoIndex() throws Exception {
+        checkCancellationAfterMove(false);
+    }
+
     public void testCancelImmediatelyAfterEachNonFinalMoveReportsPartial() throws Exception {
+        checkCancellationAfterMove(true);
+    }
+
+    private void checkCancellationAfterMove(boolean existing) throws Exception {
         for (int stopAfter = 1; stopAfter <= 3; stopAfter++) {
             Path run = Files.createDirectory(root.resolve("after-" + stopAfter));
-            ProjectDocumentSnapshot updated = snapshotWithAdditionalPage();
-            new ProjectDocumentExporter().export(run, snapshot,
-                    new ProjectDocumentExporterTest.TestProgressIndicator());
-            byte[] previousIndex = Files.readAllBytes(run.resolve("docs/doc-view/index.json"));
+            ProjectDocumentSnapshot updated = existing ? snapshotWithAdditionalPage() : snapshot;
+            byte[] previousIndex = existing ? publishInitialSnapshot(run) : null;
             var indicator = new ProjectDocumentExporterTest.TestProgressIndicator();
             AtomicInteger moves = new AtomicInteger();
             int boundary = stopAfter;
@@ -91,9 +102,23 @@ public final class ProjectDocumentCancellationPublicationTest extends TestCase {
                 assertTrue(partial.getCause() instanceof ProcessCanceledException);
                 assertTrue(partial.temporaryPaths().isEmpty());
             }
-            assertArrayEquals("The previous snapshot stays visible after page or index.md moves",
-                    previousIndex, Files.readAllBytes(run.resolve("docs/doc-view/index.json")));
+            assertUnchangedIndex(run, previousIndex);
             assertNoTemps(run);
+        }
+    }
+
+    private byte[] publishInitialSnapshot(Path run) throws Exception {
+        new ProjectDocumentExporter().export(run, snapshot, new ProjectDocumentExporterTest.TestProgressIndicator());
+        return Files.readAllBytes(run.resolve("docs/doc-view/index.json"));
+    }
+
+    private static void assertUnchangedIndex(Path run, byte[] previousIndex) throws Exception {
+        Path index = run.resolve("docs/doc-view/index.json");
+        if (previousIndex == null) {
+            assertFalse("First generation must not expose an incomplete index", Files.exists(index));
+        } else {
+            assertArrayEquals("The old index stays visible until the final JSON replacement",
+                    previousIndex, Files.readAllBytes(index));
         }
     }
 

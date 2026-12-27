@@ -28,15 +28,21 @@ public class ClassNode extends DocViewNode {
 
     private final List<MethodNode> methodNodes = new ArrayList<>();
     private final PsiClass         psiClass;
+    private final String packageHint;
+    private String qualifiedName;
     private String codeName;
     private String businessName;
 
     protected ClassNode(SimpleNode aParent, PsiClass psiClass) {
+        this(aParent, psiClass, "");
+    }
+
+    ClassNode(SimpleNode aParent, PsiClass psiClass, String packageHint) {
         super(aParent);
         this.psiClass = psiClass;
+        this.packageHint = packageHint;
 
         getTemplatePresentation().setIcon(psiClass.isInterface() ? AllIcons.Nodes.Interface : AllIcons.Nodes.Class);
-        getTemplatePresentation().setTooltip(DocViewUtils.getTitle(psiClass));
         updateNode(psiClass.getProject());
     }
 
@@ -44,6 +50,7 @@ public class ClassNode extends DocViewNode {
         cleanUpCache();
         methodNodes.clear();
         codeName = psiClass.getName();
+        qualifiedName = psiClass.getQualifiedName();
         businessName = DocViewUtils.getTitle(psiClass);
         PsiMethod[] methods = psiClass.getMethods();
 
@@ -54,6 +61,7 @@ public class ClassNode extends DocViewNode {
                 methodNodes.add(methodNode);
             }
         }
+        MethodNode.distinguishOverloads(methodNodes);
         update();
     }
 
@@ -61,9 +69,19 @@ public class ClassNode extends DocViewNode {
     protected void doUpdate(PresentationData presentation) {
         presentation.clearText();
         presentation.addText(codeName, SimpleTextAttributes.REGULAR_ATTRIBUTES);
-        if (businessName != null && !businessName.isBlank() && !businessName.equals(codeName)) {
+        if (!packageHint.isEmpty()) {
+            presentation.addText("  " + packageHint, SimpleTextAttributes.GRAYED_SMALL_ATTRIBUTES);
+        }
+        String tooltip = qualifiedName == null ? codeName : qualifiedName;
+        if (hasBusinessName()) {
+            tooltip += " — " + businessName;
             presentation.addText("  " + businessName, SimpleTextAttributes.GRAYED_ATTRIBUTES);
         }
+        presentation.setTooltip(tooltip);
+    }
+
+    private boolean hasBusinessName() {
+        return businessName != null && !businessName.isBlank() && !businessName.equals(codeName);
     }
 
     public PsiClass getPsiClass() {
@@ -98,8 +116,8 @@ public class ClassNode extends DocViewNode {
 
     @Override
     public String getSearchText() {
-        return codeName + (businessName == null || businessName.isBlank() || businessName.equals(codeName)
-                ? "" : " " + businessName);
+        String label = codeName + (hasBusinessName() ? " " + businessName : "");
+        return qualifiedName == null || qualifiedName.equals(codeName) ? label : label + " " + qualifiedName;
     }
 
     @Override

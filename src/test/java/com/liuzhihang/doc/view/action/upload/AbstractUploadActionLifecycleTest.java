@@ -10,7 +10,10 @@ import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.testFramework.fixtures.LightJavaCodeInsightFixtureTestCase;
 import com.liuzhihang.doc.view.action.AbstractAction;
 import com.liuzhihang.doc.view.dto.DocView;
+import com.liuzhihang.doc.view.enums.UploadPlatform;
 import com.liuzhihang.doc.view.service.DocViewUploadService;
+import com.liuzhihang.doc.view.service.UploadResult;
+import com.liuzhihang.doc.view.service.UploadTarget;
 import com.liuzhihang.doc.view.utils.DocViewBackgroundTasks;
 import org.jetbrains.annotations.NotNull;
 
@@ -156,12 +159,18 @@ public final class AbstractUploadActionLifecycleTest extends LightJavaCodeInsigh
         }
 
         @Override
+        public @NotNull UploadPlatform platform() {
+            return UploadPlatform.YAPI;
+        }
+
+        @Override
         public boolean checkSettings(@NotNull Project project) {
             return true;
         }
 
         @Override
-        public void doUpload(@NotNull Project project, @NotNull DocView docView) {
+        public UploadResult doUpload(@NotNull Project project, @NotNull DocView docView, @NotNull UploadTarget target) {
+            throw new AssertionError("Unexpected request outside prepared batch");
         }
     }
 }

@@ -4,12 +4,17 @@ import com.intellij.notification.*;
 import com.intellij.openapi.actionSystem.AnActionEvent;
 import com.intellij.openapi.project.Project;
 import com.liuzhihang.doc.view.DocViewBundle;
+import com.liuzhihang.doc.view.enums.UploadPlatform;
+import com.liuzhihang.doc.view.service.UploadReport;
+import com.liuzhihang.doc.view.ui.UploadResultsDialog;
 import icons.DocViewIcons;
 import org.jetbrains.annotations.NotNull;
 
 import java.awt.*;
 import java.awt.datatransfer.Clipboard;
 import java.awt.datatransfer.StringSelection;
+import java.lang.ref.WeakReference;
+import java.util.function.Consumer;
 
 /**
  * 进行消息通知工具类
@@ -42,6 +47,18 @@ public class DocViewNotification {
         notificationGroup().createNotification(message, NotificationType.ERROR).notify(project);
     }
 
+    /** The action may outlive its project. Callers capture only the small immutable data needed by the action. */
+    public static void notifyWithAction(Project project, String message, NotificationType type,
+                                        String label, Consumer<Project> action) {
+        var owner = new WeakReference<>(project);
+        notificationGroup().createNotification(message, type)
+                .addAction(NotificationAction.createSimple(label, () -> {
+                    var current = owner.get();
+                    if (current != null && !current.isDisposed()) action.accept(current);
+                }))
+                .notify(project);
+    }
+
     /**
      * @param project
      * @param docPlatform 接口平台名称
@@ -69,4 +86,17 @@ public class DocViewNotification {
                 .notify(project);
     }
 
+    public static void batchReceipt(Project project, UploadPlatform platform, UploadReport report) {
+        var owner = new WeakReference<>(project);
+        String title = DocViewBundle.message(report.cancelled() ? "upload.receipt.cancelled" : "upload.batch.title",
+                platform.getDisplayName());
+        notificationGroup().createNotification(title, report.summary(), NotificationType.INFORMATION)
+                .addAction(NotificationAction.createSimple(DocViewBundle.message("upload.batch.details"), () -> {
+                    var current = owner.get();
+                    if (current != null && !current.isDisposed()) {
+                        new UploadResultsDialog(current, platform, report, false).show();
+                    }
+                }))
+                .notify(project);
+    }
 }

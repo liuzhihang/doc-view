@@ -14,6 +14,7 @@ plugins {
 group project.pluginGroup
 version project.pluginVersion
 
+def pluginBuildVersion = project.pluginVersion
 def pluginVerifierOfflineProvider = providers.gradleProperty("pluginVerifierOffline")
         .map { it.toBoolean() }
         .orElse(true)
@@ -70,7 +71,9 @@ intellijPlatform {
         description = file(project.pluginDescription).getText('UTF-8')
         changeNotes = provider {
             changelog.renderItem(
-                    changelog.getLatest(),
+                    pluginBuildVersion.endsWith('-SNAPSHOT')
+                            ? changelog.getUnreleased().withHeader(false)
+                            : changelog.getLatest(),
                     Changelog.OutputType.HTML
             )
         }
@@ -128,7 +131,6 @@ tasks.withType(JavaCompile).configureEach {
     options.release = project.javaVersion as Integer
 }
 
-def pluginBuildVersion = project.pluginVersion
 tasks.named('processResources') {
     from('skills/doc-view') {
         include 'SKILL.md'

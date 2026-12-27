@@ -254,7 +254,7 @@ public final class GenerationCancellationPublicationTest extends LightJavaCodeIn
         PsiMethod endpoint = controller.findMethodsByName("recursive", false)[0];
         PsiType responseType = endpoint.getReturnType();
         DtoSchemaCacheService cache = DtoSchemaCacheService.getInstance(getProject());
-        DtoSchemaCacheService.DtoSchemaCacheKey responseKey = cache.key("spring-response-body",
+        DtoSchemaCacheService.DtoSchemaCacheKey responseKey = cache.key(getModule(), "spring-response-body",
                 responseType.getCanonicalText());
         assertNull("A recursive parse canceled before returning must not cache a partial response schema",
                 cache.getBody(responseKey));

@@ -2,9 +2,25 @@
 
 ## 当前状态
 
-截至 2026-11-14，1.7.1 已在 GitHub / Marketplace 正式发布，插件内置 MCP 工具与 Codex Skill 安装/更新设置已交付；Marketplace 上传、审核与公开上架状态以[1.7.1 发布记录](release-1.7.1.md)为准。项目 Markdown/JSON 文档库、搜索 UI 和 `.http` 请求草稿也已交付。
+1.7.4 支持刷新预览、核对接口变更和保护未保存的输出文件。完整内容见[更新日志](../CHANGELOG.md#174---2026-12-27)和各项 OpenSpec 验证记录。
 
-发布不等于全部原生验收完成。1.6.0 的发布例外及热卸载失败保留在[发布记录](release-1.6.0.md)；1.6.1 没有重跑全部旧矩阵。插件要求重启生效，不承诺热更新/热卸载。1.7.1 正式包完成553项测试与两个目标 build 的 Verifier；原生验收通过范围和未覆盖项单独见[发布记录](release-1.7.1.md)，不同候选包结果不合并计算。
+- [刷新预览](../openspec/changes/archive/2026-12-27-refresh-pinned-api-preview/verification.md)在原窗口读取最新源码，按完整方法签名恢复选择。
+- [继续核对接口变更](../openspec/changes/archive/2026-12-27-resume-project-change-review/verification.md)保留重新检查时的筛选和阅读位置，支持定位冲突文件。
+- [保护输出草稿](../openspec/changes/archive/2026-12-27-protect-unsaved-document-outputs/verification.md)覆盖单篇、批量导出和项目文档更新。
+- [查看跳过项](../openspec/changes/archive/2026-12-27-explain-project-document-skips/verification.md)从审阅窗口和生成通知查看本次扫描的原因与位置。
+
+同一版本已包含以下改动。
+
+- [接口变更清单](../openspec/changes/archive/2026-12-27-review-project-document-changes/verification.md)在首次生成或更新前按身份对照整个项目，支持核对 Markdown 和结构化字段。更新前会再次检查项目和文档是否变化。
+- [参数编辑器](../openspec/changes/archive/2026-12-27-review-parameter-edits-before-writeback/verification.md)按字段定位和还原修改，写回前核对源码、注解和必填规则。
+- [文档对比](../openspec/changes/archive/2026-12-27-compare-project-docs-with-source/verification.md)从搜索结果查看已生成文档与当前源码的只读差异，保留未保存的编辑。
+- [批量上传回执](../openspec/changes/archive/2026-12-27-retain-batch-upload-receipts/verification.md)保留取消时的进度，支持重新查看、筛选和复制异常序号与状态。
+- [项目文档搜索](../openspec/changes/archive/2026-12-27-act-on-project-search-results/verification.md)支持定位源码、复制、按模块筛选、更新文档和生成 HTTP 草稿。
+- [接口预览与上传](../openspec/changes/archive/2026-12-27-harden-upload-and-preview-actions/verification.md)保留取消后的阅读位置，修正 YApi 参数和 Dubbo 目标，区分已成功、明确失败、待核对及未执行项。
+- [普通 Markdown 导出](../openspec/changes/archive/2026-12-27-protect-markdown-export-targets/verification.md)区分同名文件，覆盖前展示清单，完成后可逐项核对。
+- [模板设置](../openspec/changes/archive/2026-12-27-validate-template-drafts-in-settings/verification.md)在保存前检查两份草稿，支持定位和按范围恢复。
+
+最低平台、自动化与原生覆盖范围见 [1.7.4 发布验收](release-1.7.4.md)。上一版见 [1.7.3 发布验收](release-1.7.3.md)。插件安装或更新后仍需重启 IDEA。
 
 ## 推进顺序与阻塞项
 
@@ -60,4 +76,8 @@
 
 ## 历史证据入口
 
-历史候选的日期、build、测试数、hash、失败和未验证边界见 [1.4.0 发布记录](release-1.4.0.md#路线图迁入的历史进度摘要)和 [1.6.0 发布记录](release-1.6.0.md#路线图迁入的历史进度摘要)。当前版本见 [1.7.2](release-1.7.2.md)，Marketplace 状态以该记录的官方回读为准。长期功能证据见各 change verification 和 [OpenSpec 归档](../openspec/changes/archive/)。
+截至 2026-11-14，1.7.1 已在 GitHub / Marketplace 正式发布，插件内置 MCP 工具与 Codex Skill 安装/更新设置已交付；Marketplace 上传、审核与公开上架状态以[1.7.1 发布记录](release-1.7.1.md)为准。项目 Markdown/JSON 文档库、搜索 UI 和 `.http` 请求草稿也已交付。
+
+发布不等于全部原生验收完成。1.6.0 的发布例外及热卸载失败保留在[发布记录](release-1.6.0.md)；1.6.1 没有重跑全部旧矩阵。插件要求重启生效，不承诺热更新/热卸载。1.7.1 正式包完成553项测试与两个目标 build 的 Verifier；原生验收通过范围和未覆盖项单独见[发布记录](release-1.7.1.md)，不同候选包结果不合并计算。
+
+历史候选的日期、build、测试数、hash、失败和未验证边界见 [1.4.0 发布记录](release-1.4.0.md#路线图迁入的历史进度摘要)和 [1.6.0 发布记录](release-1.6.0.md#路线图迁入的历史进度摘要)。1.7.2 的验收和渠道状态见 [1.7.2 发布记录](release-1.7.2.md)。长期功能证据见各 change verification 和 [OpenSpec 归档](../openspec/changes/archive/)。

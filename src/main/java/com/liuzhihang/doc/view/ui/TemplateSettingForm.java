@@ -30,14 +30,18 @@ import com.intellij.openapi.editor.Document;
 import com.intellij.openapi.editor.Editor;
 import com.intellij.openapi.editor.EditorFactory;
 import com.intellij.openapi.editor.colors.EditorColorsManager;
+import com.intellij.openapi.editor.ScrollType;
 import com.intellij.openapi.editor.ex.EditorEx;
 import com.intellij.openapi.fileTypes.FileType;
 import com.intellij.openapi.fileTypes.FileTypeManager;
+import com.intellij.openapi.options.ConfigurationException;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.Disposer;
 import com.intellij.openapi.ui.DialogWrapper;
 import com.intellij.ui.ContextHelpLabel;
+import com.intellij.ui.DocumentAdapter;
 import com.intellij.ui.IdeBorderFactory;
+import com.intellij.ui.TitledSeparator;
 import com.intellij.ui.JBSplitter;
 import com.intellij.ui.OnePixelSplitter;
 import com.intellij.ui.components.JBLabel;
@@ -56,6 +60,8 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import javax.swing.BorderFactory;
+import javax.swing.Box;
+import javax.swing.JCheckBox;
 import javax.swing.DefaultListModel;
 import javax.swing.JButton;
 import javax.swing.JComponent;
@@ -73,6 +79,7 @@ import java.awt.Component;
 import java.awt.KeyboardFocusManager;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
+import java.awt.Font;
 import java.awt.GridBagConstraints;
 import java.awt.GridBagLayout;
 import java.awt.GridLayout;
@@ -112,8 +119,10 @@ public final class TemplateSettingForm extends DialogWrapper {
     private JTextArea variableDescriptionArea;
     private JButton insertVariableButton;
     private JLabel previewStatusLabel;
-    private javax.swing.JCheckBox separateParamCheckBox;
-    private javax.swing.JCheckBox mergeExportCheckBox;
+    private JButton locateTemplateError;
+    private TemplateSyntaxError previewSyntaxError;
+    private JCheckBox separateParamCheckBox;
+    private JCheckBox mergeExportCheckBox;
     private JBTextField prefix1Field;
     private JBTextField prefix2Field;
     private com.intellij.openapi.editor.event.DocumentListener templateChangeListener;
@@ -142,6 +151,28 @@ public final class TemplateSettingForm extends DialogWrapper {
     public JComponent createCenterPanel() {
         if (rootPanel == null) buildUi();
         return rootPanel;
+    }
+
+    public void selectWorkspace(boolean output) {
+        workspaceTabs.setSelectedIndex(output ? 1 : 0);
+    }
+
+    /** Velocity reports one-based positions and can point just past the end of an incomplete template. */
+    public void selectTemplateError(FrameworkEnum framework, int line, int column) {
+        selectWorkspace(false);
+        boolean dubbo = framework == FrameworkEnum.DUBBO;
+        templateTabledPane.setSelectedIndex(dubbo ? 1 : 0);
+        showTemplateEditor();
+        EditorEx editor = dubbo ? dubboTemplateEditor : springTemplateEditor;
+        Document document = editor.getDocument();
+        if (line > 0 && column > 0 && document.getTextLength() > 0) {
+            int row = Math.min(line, document.getLineCount()) - 1;
+            int start = document.getLineStartOffset(row);
+            int end = document.getLineEndOffset(row);
+            editor.getCaretModel().moveToOffset(start + Math.min(column - 1, end - start));
+            editor.getScrollingModel().scrollToCaret(ScrollType.MAKE_VISIBLE);
+        }
+        editor.getContentComponent().requestFocusInWindow();
     }
 
     private void buildUi() {
@@ -201,6 +232,14 @@ public final class TemplateSettingForm extends DialogWrapper {
         previewStatusLabel = new JBLabel(DocViewBundle.message("template.preview.status.initial"));
         previewStatusLabel.setName("previewStatusLabel");
         previewHeader.add(previewStatusLabel, BorderLayout.CENTER);
+        locateTemplateError = new JButton(DocViewBundle.message("template.syntax.locate"));
+        locateTemplateError.setName("locateTemplateError");
+        locateTemplateError.setVisible(false);
+        locateTemplateError.addActionListener(event -> {
+            TemplateSyntaxError error = previewSyntaxError;
+            if (error != null) selectTemplateError(error.framework(), error.line(), error.column());
+        });
+        previewHeader.add(locateTemplateError, BorderLayout.EAST);
         previewPanel.add(previewHeader, BorderLayout.NORTH);
         previewPanel.add(previewEditor.getComponent(), BorderLayout.CENTER);
         if (JBCefApp.isSupported()) {
@@ -226,76 +265,124 @@ public final class TemplateSettingForm extends DialogWrapper {
     private JPanel createOutputSettingsPanel() {
         JPanel panel = new JPanel(new GridBagLayout());
         panel.setName("outputSettingsPanel");
-        panel.setBorder(IdeBorderFactory.createTitledBorder(DocViewBundle.message("template.output.settings")));
+        panel.setBorder(JBUI.Borders.emptyTop(6));
+        addOutputRow(panel, new TitledSeparator(DocViewBundle.message("template.output.settings")), 0);
 
-        separateParamCheckBox = new javax.swing.JCheckBox(
-                DocViewBundle.message("settings.doc.setting.param.separate"));
+        separateParamCheckBox = new JCheckBox(DocViewBundle.message("settings.doc.setting.param.separate"));
         separateParamCheckBox.setName("separateParamCheckBox");
         separateParamCheckBox.setToolTipText(DocViewBundle.message("settings.doc.setting.param.separate.tip"));
-        addOutputRow(panel, separateParamCheckBox, 0, 2);
-
-        mergeExportCheckBox = new javax.swing.JCheckBox(DocViewBundle.message("settings.doc.export.merge"));
-        mergeExportCheckBox.setName("mergeExportCheckBox");
-        mergeExportCheckBox.setToolTipText(DocViewBundle.message("settings.doc.export.merge.tip"));
-        addOutputRow(panel, mergeExportCheckBox, 1, 2);
+        addOutputRow(panel, separateParamCheckBox, 1);
 
         JLabel prefix1Label = new JBLabel(DocViewBundle.message("settings.doc.prefix.symbol1"));
         prefix1Label.setName("prefixSymbol1Label");
-        prefix1Field = new JBTextField(8);
+        prefix1Field = new JBTextField(12);
         prefix1Field.setName("prefixSymbol1Field");
         prefix1Field.setToolTipText(DocViewBundle.message("settings.doc.prefix.symbol.tip1"));
+        prefix1Label.setLabelFor(prefix1Field);
         addOutputRow(panel, prefix1Label, prefix1Field, 2);
 
         JLabel prefix2Label = new JBLabel(DocViewBundle.message("settings.doc.prefix.symbol2"));
         prefix2Label.setName("prefixSymbol2Label");
-        prefix2Field = new JBTextField(8);
+        prefix2Field = new JBTextField(12);
         prefix2Field.setName("prefixSymbol2Field");
         prefix2Field.setToolTipText(DocViewBundle.message("settings.doc.prefix.symbol.tip2"));
+        prefix2Label.setLabelFor(prefix2Field);
         addOutputRow(panel, prefix2Label, prefix2Field, 3);
-        GridBagConstraints fillerConstraints = new GridBagConstraints();
-        fillerConstraints.gridx = 0;
-        fillerConstraints.gridy = 4;
-        fillerConstraints.gridwidth = 2;
-        fillerConstraints.weightx = 1;
-        fillerConstraints.weighty = 1;
-        fillerConstraints.fill = GridBagConstraints.VERTICAL;
-        JPanel filler = new JPanel();
-        filler.setOpaque(false);
-        panel.add(filler, fillerConstraints);
+        addFieldNameSample(panel);
+
+        addOutputRow(panel, new TitledSeparator(DocViewBundle.message("template.output.batch")), 6);
+        mergeExportCheckBox = new JCheckBox(DocViewBundle.message("settings.doc.export.merge"));
+        mergeExportCheckBox.setName("mergeExportCheckBox");
+        mergeExportCheckBox.setToolTipText(DocViewBundle.message("settings.doc.export.merge.tip"));
+        addOutputRow(panel, mergeExportCheckBox, 7);
+
+        JLabel files = new JBLabel();
+        files.setName("exportFileSample");
+        JLabel filesLabel = new JBLabel(DocViewBundle.message("template.output.files"));
+        filesLabel.setLabelFor(files);
+        addOutputRow(panel, filesLabel, files, 8);
+        addOutputRow(panel, wrappedHint(DocViewBundle.message("template.output.files.hint"), "exportFileHint"), 9);
+
         resetOutputSettings(Settings.getInstance(project));
+        files.setText(exportFileSample());
+        mergeExportCheckBox.addItemListener(event -> files.setText(exportFileSample()));
+
+        GridBagConstraints filler = new GridBagConstraints();
+        filler.gridy = 10;
+        filler.weighty = 1;
+        panel.add(Box.createVerticalGlue(), filler);
         return panel;
     }
 
-    private static void addOutputRow(JPanel panel, JComponent component, int row, int span) {
+    private String exportFileSample() {
+        return mergeExportCheckBox.isSelected() ? "UsersController.md" : "findUser.md  ·  updateUser.md";
+    }
+
+    private void addFieldNameSample(JPanel panel) {
+        JLabel label = new JBLabel(DocViewBundle.message("template.output.fields"));
+        JBTextArea sample = new JBTextArea();
+        sample.setName("fieldNameSample");
+        sample.setEditable(false);
+        sample.setRows(3);
+        sample.setColumns(20);
+        sample.setFont(new Font(Font.MONOSPACED, Font.PLAIN, label.getFont().getSize()));
+        sample.setBorder(JBUI.Borders.empty(5, 8));
+        sample.getAccessibleContext().setAccessibleName(label.getText());
+        label.setLabelFor(sample);
+        JBScrollPane scroll = new JBScrollPane(sample);
+        scroll.setName("fieldNameSampleScroll");
+        scroll.setBorder(JBUI.Borders.empty());
+        addOutputRow(panel, label, scroll, 4);
+
+        JBTextArea hint = wrappedHint("", "fieldNameHint");
+        addOutputRow(panel, hint, 5);
+        Runnable update = () -> {
+            String fixed = prefix1Field.getText().trim();
+            String level = prefix2Field.getText().trim();
+            boolean separate = separateParamCheckBox.isSelected();
+            sample.setText(separate ? DocViewBundle.message("template.output.fields.separate")
+                    : "user\n" + fixed + level + "address\n" + fixed + level + level + "city");
+            sample.setCaretPosition(0);
+            hint.setText(DocViewBundle.message(separate
+                    ? "template.output.fields.separate.hint" : "template.output.fields.hint"));
+        };
+        DocumentAdapter prefixes = new DocumentAdapter() {
+            @Override
+            protected void textChanged(@NotNull DocumentEvent event) {
+                update.run();
+            }
+        };
+        prefix1Field.getDocument().addDocumentListener(prefixes);
+        prefix2Field.getDocument().addDocumentListener(prefixes);
+        separateParamCheckBox.addItemListener(event -> update.run());
+        update.run();
+    }
+
+    private static void addOutputRow(JPanel panel, JComponent component, int row) {
         GridBagConstraints constraints = new GridBagConstraints();
         constraints.gridx = 0;
         constraints.gridy = row;
-        constraints.gridwidth = span;
+        constraints.gridwidth = 2;
         constraints.weightx = 1;
         constraints.fill = GridBagConstraints.HORIZONTAL;
         constraints.anchor = GridBagConstraints.LINE_START;
-        constraints.insets = new Insets(JBUI.scale(6), JBUI.scale(8), JBUI.scale(6), JBUI.scale(8));
+        constraints.insets = JBUI.insets(4, 8);
         panel.add(component, constraints);
     }
 
-    private static void addOutputRow(JPanel panel, JComponent label, JComponent field, int row) {
-        GridBagConstraints labelConstraints = new GridBagConstraints();
-        labelConstraints.gridx = 0;
-        labelConstraints.gridy = row;
-        labelConstraints.weightx = 0;
-        labelConstraints.fill = GridBagConstraints.HORIZONTAL;
-        labelConstraints.anchor = GridBagConstraints.LINE_START;
-        labelConstraints.insets = new Insets(JBUI.scale(6), JBUI.scale(8), JBUI.scale(6), JBUI.scale(12));
-        panel.add(label, labelConstraints);
+    private static void addOutputRow(JPanel panel, JLabel label, JComponent field, int row) {
+        GridBagConstraints cell = new GridBagConstraints();
+        cell.gridx = 0;
+        cell.gridy = row;
+        cell.anchor = field instanceof JBScrollPane ? GridBagConstraints.FIRST_LINE_START : GridBagConstraints.LINE_START;
+        cell.insets = JBUI.insets(4, 8, 4, 12);
+        panel.add(label, cell);
 
-        GridBagConstraints fieldConstraints = new GridBagConstraints();
-        fieldConstraints.gridx = 1;
-        fieldConstraints.gridy = row;
-        fieldConstraints.weightx = 1;
-        fieldConstraints.fill = GridBagConstraints.HORIZONTAL;
-        fieldConstraints.anchor = GridBagConstraints.LINE_START;
-        fieldConstraints.insets = new Insets(JBUI.scale(6), 0, JBUI.scale(6), JBUI.scale(8));
-        panel.add(field, fieldConstraints);
+        cell.gridx = 1;
+        cell.weightx = 1;
+        cell.fill = field instanceof JBTextField ? GridBagConstraints.NONE : GridBagConstraints.HORIZONTAL;
+        cell.insets = JBUI.insets(4, 0, 4, 8);
+        panel.add(field, cell);
     }
 
     private void setVariablesVisible(boolean visible) {
@@ -365,7 +452,7 @@ public final class TemplateSettingForm extends DialogWrapper {
         actions.add(new DumbAwareToggleAction(previewText, previewText, AllIcons.Actions.Preview) {
             @Override public boolean isSelected(@NotNull AnActionEvent event) { return activePreviewEditor == editor; }
             @Override public void setSelected(@NotNull AnActionEvent event, boolean state) {
-                if (state) requestPreview(editor, framework); else showTemplateEditor();
+                if (state) showPreview(editor); else showTemplateEditor();
             }
             @Override public void update(@NotNull AnActionEvent event) {
                 super.update(event);
@@ -391,15 +478,8 @@ public final class TemplateSettingForm extends DialogWrapper {
         DefaultActionGroup more = new DefaultActionGroup(DocViewBundle.message("template.actions.more"), true);
         more.getTemplatePresentation().setDescription(DocViewBundle.message("template.actions.more"));
         more.getTemplatePresentation().setIcon(AllIcons.Actions.More);
-        more.add(new DumbAwareAction(DocViewBundle.message("template.restore.defaults"),
-                DocViewBundle.message("template.restore.defaults.help"), AllIcons.Actions.Rollback) {
-            @Override public void actionPerformed(@NotNull AnActionEvent event) {
-                if (Messages.showOkCancelDialog(project, DocViewBundle.message("template.restore.confirm.message"),
-                        DocViewBundle.message("template.restore.defaults"), DocViewBundle.message("template.restore.confirm.action"),
-                        Messages.getCancelButton(), Messages.getQuestionIcon()) == Messages.OK) restoreDefaultsDraft();
-            }
-            @Override public @NotNull ActionUpdateThread getActionUpdateThread() { return ActionUpdateThread.EDT; }
-        });
+        more.add(restoreAction(false));
+        more.add(restoreAction(true));
         actions.add(more);
         ActionToolbar toolbar = ActionManager.getInstance().createActionToolbar("DocViewTemplateActions", actions, true);
         toolbar.setTargetComponent(target);
@@ -448,6 +528,7 @@ public final class TemplateSettingForm extends DialogWrapper {
 
     private void invalidatePreviewForDraftChange() {
         if (suppressPreviewInvalidation) return;
+        clearSyntaxError();
         long invalidation = previewCoordinator.invalidate();
         ApplicationManager.getApplication().invokeLater(() -> {
             if (!previewCoordinator.isCurrent(invalidation) || isDisposed() || project.isDisposed()
@@ -617,17 +698,32 @@ public final class TemplateSettingForm extends DialogWrapper {
         return templateTabledPane.getSelectedIndex() == 1 ? dubboTemplateEditor : springTemplateEditor;
     }
 
-    private void restoreDefaultsDraft() {
-        showTemplateEditor();
-        String spring = DocViewBundle.message("template.spring.init");
-        String dubbo = DocViewBundle.message("template.dubbo.init");
-        WriteCommandAction.runWriteCommandAction(project, () -> {
-            springTemplateEditor.getDocument().setText(spring);
-            dubboTemplateEditor.getDocument().setText(dubbo);
-        });
+    private DumbAwareAction restoreAction(boolean all) {
+        String title = DocViewBundle.message(all ? "template.restore.defaults" : "template.restore.current");
+        String help = DocViewBundle.message(all ? "template.restore.defaults.help" : "template.restore.current.help");
+        return new DumbAwareAction(title, help, AllIcons.Actions.Rollback) {
+            @Override public void actionPerformed(@NotNull AnActionEvent event) {
+                EditorEx current = selectedTemplateEditor();
+                String message = all ? DocViewBundle.message("template.restore.confirm.message")
+                        : DocViewBundle.message("template.restore.current.confirm",
+                        current == springTemplateEditor ? "Spring" : "Dubbo");
+                if (Messages.showOkCancelDialog(project, message, title, DocViewBundle.message("template.restore.confirm.action"),
+                        Messages.getCancelButton(), Messages.getQuestionIcon()) != Messages.OK) return;
+                showTemplateEditor();
+                WriteCommandAction.runWriteCommandAction(project, () -> {
+                    if (all || current == springTemplateEditor) {
+                        springTemplateEditor.getDocument().setText(DocViewBundle.message("template.spring.init"));
+                    }
+                    if (all || current == dubboTemplateEditor) {
+                        dubboTemplateEditor.getDocument().setText(DocViewBundle.message("template.dubbo.init"));
+                    }
+                });
+            }
+            @Override public @NotNull ActionUpdateThread getActionUpdateThread() { return ActionUpdateThread.EDT; }
+        };
     }
 
-    private void requestPreview(EditorEx editor, FrameworkEnum framework) {
+    private void showPreview(EditorEx editor) {
         if (isDisposed() || project.isDisposed()) return;
         showTemplateEditor();
         activePreviewEditor = editor;
@@ -637,13 +733,23 @@ public final class TemplateSettingForm extends DialogWrapper {
         refreshTemplateActions();
         content.revalidate();
         content.repaint();
+        refreshActivePreview();
+    }
+
+    private void refreshActivePreview() {
+        EditorEx editor = activePreviewEditor;
+        if (editor == null || isDisposed() || project.isDisposed()) return;
+        FrameworkEnum framework = editor == dubboTemplateEditor ? FrameworkEnum.DUBBO : FrameworkEnum.SPRING;
+        clearSyntaxError();
         setPreviewText("");
         previewStatusLabel.setText(DocViewBundle.message("template.preview.status.loading"));
         previewCoordinator.requestPreview(documentText(editor), framework, result -> {
             if (isDisposed()) return;
             if (!result.isSuccess()) {
                 setPreviewText("");
-                previewStatusLabel.setText(DocViewBundle.message("template.preview.status.error", result.errorMessage()));
+                previewSyntaxError = result.syntaxError();
+                locateTemplateError.setVisible(previewSyntaxError != null);
+                previewStatusLabel.setText(result.errorMessage());
             } else if (result.markdown().isEmpty()) {
                 setPreviewText("");
                 previewStatusLabel.setText(DocViewBundle.message("template.preview.status.empty"));
@@ -655,9 +761,15 @@ public final class TemplateSettingForm extends DialogWrapper {
         });
     }
 
+    private void clearSyntaxError() {
+        previewSyntaxError = null;
+        locateTemplateError.setVisible(false);
+    }
+
     private void showTemplateEditor() {
         previewCoordinator.invalidate();
         if (activePreviewEditor == null) return;
+        clearSyntaxError();
         EditorEx editor = activePreviewEditor;
         JPanel content = templateContents.get(editor);
         ((CardLayout) content.getLayout()).show(content, "editor");
@@ -696,25 +808,42 @@ public final class TemplateSettingForm extends DialogWrapper {
         Settings outputSettings = Settings.getInstance(project);
         return !settings.getSpringTemplate().equals(documentText(springTemplateEditor))
                 || !settings.getDubboTemplate().equals(documentText(dubboTemplateEditor))
-                || separateParamCheckBox.isSelected() != Boolean.TRUE.equals(outputSettings.getSeparateParam())
                 || mergeExportCheckBox.isSelected() != Boolean.TRUE.equals(outputSettings.getMergeExport())
+                || tableOptionsModified(outputSettings);
+    }
+
+    private boolean tableOptionsModified(Settings outputSettings) {
+        return separateParamCheckBox.isSelected() != Boolean.TRUE.equals(outputSettings.getSeparateParam())
                 || !Objects.equals(trimToEmpty(outputSettings.getPrefixSymbol1()), prefix1Field.getText().trim())
                 || !Objects.equals(trimToEmpty(outputSettings.getPrefixSymbol2()), prefix2Field.getText().trim());
     }
 
-    public void apply() {
+    public void apply() throws ConfigurationException {
         if (springTemplateEditor == null || dubboTemplateEditor == null || separateParamCheckBox == null
                 || mergeExportCheckBox == null || prefix1Field == null || prefix2Field == null) return;
+        String spring = documentText(springTemplateEditor);
+        String dubbo = documentText(dubboTemplateEditor);
+        TemplateSyntaxError error = TemplateSyntaxError.first(project, spring, dubbo);
+        if (isDisposed() || project.isDisposed() || !spring.equals(documentText(springTemplateEditor))
+                || !dubbo.equals(documentText(dubboTemplateEditor))) {
+            throw new ConfigurationException(DocViewBundle.message("template.syntax.changed"));
+        }
+        if (error != null) {
+            selectTemplateError(error.framework(), error.line(), error.column());
+            throw new ConfigurationException(error.message());
+        }
         TemplateSettings settings = TemplateSettings.getInstance(project);
-        settings.setSpringTemplate(documentText(springTemplateEditor));
-        settings.setDubboTemplate(documentText(dubboTemplateEditor));
+        settings.setSpringTemplate(spring);
+        settings.setDubboTemplate(dubbo);
         Settings outputSettings = Settings.getInstance(project);
+        boolean refreshTables = tableOptionsModified(outputSettings);
         outputSettings.setSeparateParam(separateParamCheckBox.isSelected());
         outputSettings.setMergeExport(mergeExportCheckBox.isSelected());
         outputSettings.setPrefixSymbol1(prefix1Field.getText().trim());
         outputSettings.setPrefixSymbol2(prefix2Field.getText().trim());
         prefix1Field.setText(outputSettings.getPrefixSymbol1());
         prefix2Field.setText(outputSettings.getPrefixSymbol2());
+        if (refreshTables) refreshActivePreview();
     }
 
     public void reset() {

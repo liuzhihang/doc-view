@@ -89,6 +89,8 @@ public final class LocalProjectJavaSources {
         for (Path file : files) {
             Files.deleteIfExists(file);
         }
+        // Light projects can reuse the same index before the file watcher observes these deletions.
+        LocalFileSystem.getInstance().refreshNioFiles(files, false, false, null);
         List<Path> directories = new ArrayList<>(createdDirectories);
         directories.sort(Comparator.comparingInt(Path::getNameCount).reversed());
         for (Path directory : directories) {

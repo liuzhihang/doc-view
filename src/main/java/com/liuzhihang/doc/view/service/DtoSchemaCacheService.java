@@ -1,6 +1,7 @@
 package com.liuzhihang.doc.view.service;
 
 import com.intellij.openapi.components.Service;
+import com.intellij.openapi.module.Module;
 import com.intellij.openapi.progress.ProgressManager;
 import com.intellij.openapi.project.Project;
 import com.intellij.psi.util.PsiModificationTracker;
@@ -82,10 +83,11 @@ public final class DtoSchemaCacheService {
         }
     }
 
-    public DtoSchemaCacheKey key(@NotNull String role, @NotNull String typeIdentity) {
+    public DtoSchemaCacheKey key(@Nullable Module module, @NotNull String role, @NotNull String typeIdentity) {
+        String moduleName = module == null ? null : module.getName();
         synchronized (cacheLock) {
             CacheEpoch currentEpoch = observeEpochLocked();
-            return new DtoSchemaCacheKey(role, typeIdentity, currentEpoch.modificationCount(),
+            return new DtoSchemaCacheKey(moduleName, role, typeIdentity, currentEpoch.modificationCount(),
                     currentEpoch.settingsHash(), currentEpoch.templateHash());
         }
     }
@@ -154,7 +156,8 @@ public final class DtoSchemaCacheService {
         return Objects.hash(templateSettings.getSpringTemplate(), templateSettings.getDubboTemplate());
     }
 
-    public record DtoSchemaCacheKey(String role,
+    public record DtoSchemaCacheKey(@Nullable String moduleName,
+                                    String role,
                                     String typeIdentity,
                                     long modificationCount,
                                     int settingsHash,

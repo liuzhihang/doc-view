@@ -77,6 +77,9 @@ public class DocView {
      */
     private String path;
 
+    /** Dubbo 方法的完整身份，在读取 PSI 时捕获，上传时不再访问源码。 */
+    private String apiIdentity;
+
     /**
      * 请求方式 GET POST PUT DELETE HEAD OPTIONS PATCH
      */

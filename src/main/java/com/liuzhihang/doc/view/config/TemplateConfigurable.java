@@ -5,6 +5,7 @@ import com.intellij.openapi.options.Configurable;
 import com.intellij.openapi.options.SearchableConfigurable;
 import com.intellij.openapi.project.Project;
 import com.liuzhihang.doc.view.DocViewBundle;
+import com.liuzhihang.doc.view.enums.FrameworkEnum;
 import com.liuzhihang.doc.view.ui.TemplateSettingForm;
 import org.jetbrains.annotations.Nls;
 import org.jetbrains.annotations.NotNull;
@@ -49,6 +50,26 @@ public class TemplateConfigurable implements SearchableConfigurable, Configurabl
         }
 
         return templateSettingForm.createCenterPanel();
+    }
+
+    @Override
+    public @Nullable Runnable enableSearch(@Nullable String option) {
+        TemplateSettingForm form = templateSettingForm;
+        if (form == null || option == null) return null;
+        String term = option.strip();
+        boolean output = DocViewSearchableOptionContributor.TEMPLATE_OUTPUT_TERMS.stream().anyMatch(term::equalsIgnoreCase);
+        if (!output && DocViewSearchableOptionContributor.TEMPLATE_EDITOR_TERMS.stream().noneMatch(term::equalsIgnoreCase)) {
+            return null;
+        }
+        return () -> {
+            if (form == templateSettingForm && !form.isDisposed()) form.selectWorkspace(output);
+        };
+    }
+
+    public void selectTemplateError(FrameworkEnum framework, int line, int column) {
+        if (templateSettingForm != null && !templateSettingForm.isDisposed()) {
+            templateSettingForm.selectTemplateError(framework, line, column);
+        }
     }
 
     @Override

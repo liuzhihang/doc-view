@@ -272,15 +272,35 @@ public final class HttpRequestLifecycleTest extends LightJavaCodeInsightFixtureT
         service = new HttpRequestService(getProject(), new HttpRequestBuilder(), () -> true);
         var sourceFile = method.getContainingFile().getVirtualFile();
         String original = read(sourceFile);
-        var document = PsiDocumentManager.getInstance(getProject()).getDocument(method.getContainingFile());
-        EdtTestUtil.runInEdtAndWait(() -> WriteCommandAction.runWriteCommandAction(getProject(),
-                () -> document.setText(document.getText().replace("/ready", "/edited"))));
-        start();
+        var documents = PsiDocumentManager.getInstance(getProject());
+        var document = documents.getDocument(method.getContainingFile());
+        EdtTestUtil.runInEdtAndWait(() -> {
+            WriteCommandAction.runWriteCommandAction(getProject(),
+                    () -> document.setText(document.getText().replace("/ready", "/edited")));
+            assertFalse(documents.isCommitted(document));
+            service.generate(method);
+            service.generate(method);
+            assertFalse("An action must not force a PSI commit", documents.isCommitted(document));
+            assertEquals(1, service.activeRequestCount());
+        });
         await(() -> service.activeRequestCount() == 0);
         assertEquals(1, created.size());
         assertTrue(read(created.getFirst()).contains("GET {{host}}/edited"));
         assertEquals(original, read(sourceFile));
         assertTrue(FileDocumentManager.getInstance().isFileModified(sourceFile));
+    }
+
+    public void testRemovedMappingDoesNotGenerateForTheOldPathOrAnotherOverload() throws Exception {
+        service = new HttpRequestService(getProject(), new HttpRequestBuilder(), () -> true);
+        var document = PsiDocumentManager.getInstance(getProject()).getDocument(method.getContainingFile());
+        EdtTestUtil.runInEdtAndWait(() -> {
+            WriteCommandAction.runWriteCommandAction(getProject(), () -> document.setText(document.getText()
+                    .replace("@org.springframework.web.bind.annotation.GetMapping(\"/ready\")", "")));
+            service.generate(method);
+        });
+        await(() -> service.activeRequestCount() == 0);
+        assertEmpty(created);
+        assertReason(HttpRequestException.INVALID_SOURCE);
     }
 
     public void testMissingClientAndInvalidSourceDoNotReachBuilder() throws Exception {

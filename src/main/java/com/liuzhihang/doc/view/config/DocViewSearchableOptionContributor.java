@@ -14,6 +14,14 @@ public final class DocViewSearchableOptionContributor extends SearchableOptionCo
     private static final String RULES_ID = "liuzhihang.api.doc.GenerationRulesConfigurable";
     private static final String TEMPLATE_ID = "liuzhihang.api.doc.TemplateConfigurable";
     private static final String INTEGRATIONS_ID = "liuzhihang.api.doc.IntegrationSettingsConfigurable";
+
+    static final List<String> TEMPLATE_EDITOR_TERMS = List.of(
+            "模板编辑", "变量", "模板变量", "Velocity", "恢复默认模板", "预览",
+            "template editor", "template variables", "restore defaults", "preview");
+    static final List<String> TEMPLATE_OUTPUT_TERMS = List.of(
+            "输出选项", "导出", "独立实体", "合并导出", "前缀符号", "嵌套层级前缀", "固定前缀", "逐级前缀", "分表",
+            "output options", "merge export", "separate entities", "nested prefix", "fixed prefix", "per-level prefix", "separate tables");
+
     @Override
     public void processOptions(@NotNull SearchableOptionProcessor processor) {
         add(processor, ROOT_ID, DocViewBundle.message("settings.page.root"), DocViewBundle.message("settings.page.root"),
@@ -22,10 +30,11 @@ public final class DocViewSearchableOptionContributor extends SearchableOptionCo
                 "生成规则", "接口标题", "接口名称", "接口描述", "必填", "字段名", "JsonProperty",
                 "generation rules", "title", "operation summary", "method name", "required", "field name");
         String templatePageName = DocViewBundle.message("settings.page.template");
-        add(processor, TEMPLATE_ID, templatePageName, templatePageName,
-                "模板", "变量", "模板变量", "Velocity", "恢复默认模板", "预览", "Markdown", "导出", "独立实体", "合并导出",
-                "前缀符号", "嵌套层级前缀", "template", "template variables", "restore defaults", "preview",
-                "markdown", "merge export", "separate entities", "nested prefix");
+        add(processor, TEMPLATE_ID, templatePageName, templatePageName, "模板", "template", "Markdown", "markdown");
+        add(processor, TEMPLATE_ID, templatePageName, DocViewBundle.message("template.tab.editor"),
+                TEMPLATE_EDITOR_TERMS.toArray(String[]::new));
+        add(processor, TEMPLATE_ID, templatePageName, DocViewBundle.message("template.tab.output"),
+                TEMPLATE_OUTPUT_TERMS.toArray(String[]::new));
         add(processor, INTEGRATIONS_ID, DocViewBundle.message("settings.page.integrations"), DocViewBundle.message("settings.page.integrations"),
                 "平台集成", "YApi", "ShowDoc", "语雀", "集成指南", "platform integrations", "integration guide");
         add(processor, TEMPLATE_ID, templatePageName,

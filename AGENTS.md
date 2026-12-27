@@ -9,7 +9,7 @@ Service，并提供 Markdown 预览、复制、导出，以及上传到 YApi、S
 - 构建系统：Gradle 9.5.0
 - IntelliJ Platform Gradle Plugin：`org.jetbrains.intellij.platform` 2.17.0
 - 当前开发基线和最低支持平台：IntelliJ IDEA IU `263.7307.200`。本版 Verifier 和原生验收使用同一 build；未来 build 尚未验证
-- 插件构建版本：1.7.3；验证范围见 [1.7.3 发布验收](docs/release-1.7.3.md)
+- 当前插件版本为 `1.7.4`。验证范围见 [1.7.4 发布验收](docs/release-1.7.4.md)
 - Bundled plugin：Java、XML、Markdown（欢迎页另依赖 JCEF module）
 - 主包名：`com.liuzhihang.doc.view`
 

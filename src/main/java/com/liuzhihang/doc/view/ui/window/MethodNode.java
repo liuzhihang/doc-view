@@ -2,6 +2,7 @@ package com.liuzhihang.doc.view.ui.window;
 
 import com.intellij.icons.AllIcons;
 import com.intellij.ide.projectView.PresentationData;
+import com.intellij.openapi.progress.ProgressManager;
 import com.intellij.openapi.project.Project;
 import com.intellij.psi.PsiClass;
 import com.intellij.psi.PsiMethod;
@@ -13,6 +14,7 @@ import com.liuzhihang.doc.view.service.DocViewService;
 import com.liuzhihang.doc.view.service.http.HttpRequestBuilder;
 import com.liuzhihang.doc.view.utils.CustomFileUtils;
 import com.liuzhihang.doc.view.utils.DocViewUtils;
+import com.liuzhihang.doc.view.utils.SpringPsiUtils;
 
 import java.awt.event.InputEvent;
 import java.util.Collections;
@@ -34,6 +36,7 @@ public class MethodNode extends DocViewNode {
     private final String businessName;
     private final String methodName;
     private final String methodDescription;
+    private String routeHint = "";
 
     protected MethodNode(SimpleNode aParent, PsiClass psiClass, PsiMethod psiMethod) {
         super(aParent);
@@ -45,17 +48,42 @@ public class MethodNode extends DocViewNode {
         businessName = DocViewUtils.getName(psiMethod);
         methodDescription = DocViewUtils.getMethodDesc(psiMethod);
         getTemplatePresentation().setIcon(AllIcons.Nodes.Method);
-        String tooltip = signature;
-        if (methodDescription != null && !methodDescription.isBlank()) {
-            tooltip += " — " + methodDescription;
+    }
+
+    static void distinguishOverloads(List<MethodNode> methods) {
+        record Label(String name, String title) {}
+        var rows = methods.stream().collect(Collectors.groupingBy(node -> new Label(node.methodName, node.businessName)));
+        for (List<MethodNode> matches : rows.values()) {
+            if (matches.size() < 2) continue;
+            for (MethodNode node : matches) {
+                ProgressManager.checkCanceled();
+                String path = SpringPsiUtils.methodPath(node.psiMethod);
+                if (!path.isBlank() || node.isHttpEndpoint()) {
+                    node.routeHint = SpringPsiUtils.method(node.psiMethod) + (path.isBlank() ? "" : " " + path);
+                }
+            }
+            String first = matches.getFirst().routeHint;
+            if (matches.stream().allMatch(node -> node.routeHint.equals(first))) {
+                matches.forEach(node -> node.routeHint = "");
+            }
         }
-        getTemplatePresentation().setTooltip(tooltip);
+        for (MethodNode node : methods) {
+            String tooltip = node.signature;
+            if (!node.routeHint.isEmpty()) tooltip += " · " + node.routeHint;
+            if (node.methodDescription != null && !node.methodDescription.isBlank()) {
+                tooltip += " — " + node.methodDescription;
+            }
+            node.getTemplatePresentation().setTooltip(tooltip);
+        }
     }
 
     @Override
     protected void doUpdate(PresentationData presentation) {
         presentation.clearText();
         presentation.addText(methodName, SimpleTextAttributes.REGULAR_ATTRIBUTES);
+        if (!routeHint.isEmpty()) {
+            presentation.addText("  " + routeHint, SimpleTextAttributes.GRAYED_SMALL_ATTRIBUTES);
+        }
         if (businessName != null && !businessName.isBlank() && !businessName.equals(methodName)) {
             presentation.addText("  " + businessName, SimpleTextAttributes.GRAYED_ATTRIBUTES);
         }
@@ -80,6 +108,7 @@ public class MethodNode extends DocViewNode {
         if (methodDescription != null && !methodDescription.isBlank() && !methodDescription.equals(businessName)) {
             searchText.append(' ').append(methodDescription);
         }
+        if (!routeHint.isEmpty()) searchText.append(' ').append(routeHint);
         return searchText.toString();
     }
 

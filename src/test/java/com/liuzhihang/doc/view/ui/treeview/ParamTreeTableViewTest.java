@@ -8,6 +8,9 @@ import com.intellij.ui.SimpleColoredComponent;
 import com.intellij.ui.components.JBScrollPane;
 import com.intellij.ui.components.JBTextArea;
 import com.intellij.ui.treeStructure.treetable.ListTreeTableModelOnColumns;
+import com.liuzhihang.doc.view.DocViewBundle;
+import com.liuzhihang.doc.view.dto.Body;
+import com.liuzhihang.doc.view.dto.DocViewData;
 import com.liuzhihang.doc.view.dto.DocViewParamData;
 
 import javax.swing.Action;
@@ -31,6 +34,161 @@ import java.awt.event.MouseEvent;
 /** Focused Swing-level checks for parameter table edit routing and writeback. */
 public final class ParamTreeTableViewTest extends LightJavaCodeInsightFixtureTestCase {
 
+    public void testCollectionNodesAreReadOnlyButAnActualFieldNamedValueIsEditable() {
+        PsiClass owner = myFixture.addClass("package test; class MapValue { String value; }");
+        DocViewParamData member = parameter(owner);
+        assertExpectedColumnEditability(table(member), 0);
+        for (String name : new String[]{"element", "key", "value"}) {
+            DocViewParamData synthetic = parameter(owner);
+            synthetic.setName(name);
+            synthetic.setPsiElement(owner);
+            var table = table(synthetic);
+            assertFalse(name, table.isCellEditable(0, 2));
+            assertFalse(name, table.isCellEditable(0, 3));
+            table.setValueAt("must not be written", 0, 3);
+            table.setValueAt(true, 0, 2);
+            assertEquals("Initial description", synthetic.getDesc());
+            assertFalse(synthetic.getRequired());
+            assertTrue(table.getModifiedMap().isEmpty());
+        }
+    }
+
+    public void testOriginalValuesClearTheDraftOnlyWhenBothColumnsMatch() {
+        var owner = myFixture.addClass("package test; class Revert { String value; }");
+        var row = parameter(owner);
+        var table = table(row);
+        table.setValueAt(row.getDesc(), 0, 3);
+        assertTrue("An unchanged edit is not a write", table.getModifiedMap().isEmpty());
+        table.setValueAt("Changed", 0, 3);
+        table.setValueAt(true, 0, 2);
+        table.setValueAt("Initial description", 0, 3);
+        assertEquals(1, table.getModifiedMap().size());
+        table.setValueAt(false, 0, 2);
+        assertTrue(table.getModifiedMap().isEmpty());
+    }
+
+    public void testTwoUsesOfTheSameDeclarationStayInSync() {
+        var owner = myFixture.addClass("package test; class Shared { String value; }");
+        var first = parameter(owner);
+        var second = parameter(owner);
+        DefaultMutableTreeNode root = new DefaultMutableTreeNode();
+        root.add(new DefaultMutableTreeNode(first));
+        root.add(new DefaultMutableTreeNode(second));
+        var table = new ParamTreeTableView(new ListTreeTableModelOnColumns(root, ParamTreeTableView.COLUMN_INFOS));
+        table.setRootVisible(false);
+        table.setValueAt("Changed", 0, 3);
+        assertEquals("Changed", second.getDesc());
+        table.setValueAt(true, 1, 2);
+        assertTrue(first.getRequired());
+        assertEquals(1, table.getModifiedMap().size());
+        assertEquals("Changed", table.getModifiedMap().get(owner.getFields()[0]).getDesc());
+        table.setValueAt(false, 0, 2);
+        table.setValueAt("Initial description", 1, 3);
+        assertTrue(table.getModifiedMap().isEmpty());
+    }
+
+    public void testFieldDraftKeepsWhitespaceAndRendersLocalizedRequiredValues() {
+        var owner = myFixture.addClass("package test; class Whitespace { String key; }");
+        Body body = new Body();
+        body.setPsiElement(owner.getFields()[0]);
+        body.setDesc("  \n ");
+        body.setRequired(false);
+        var data = DocViewData.buildBodyDataList(java.util.List.of(body)).getFirst();
+        assertEquals(body.getDesc(), data.getDesc());
+        var table = table(data);
+        assertFalse(table.getTableHeader().getReorderingAllowed());
+        assertFalse(table.getColumnName(0).contains("*"));
+        var renderer = table.getCellRenderer(0, 2);
+        var cell = (javax.swing.JLabel) table.prepareRenderer(renderer, 0, 2);
+        assertEquals(DocViewBundle.message("param.required.no"), cell.getText());
+        table.setValueAt(true, 0, 2);
+        assertEquals(DocViewBundle.message("param.required.yes"),
+                ((javax.swing.JLabel) table.prepareRenderer(renderer, 0, 2)).getText());
+    }
+
+    public void testNavigateChangesExpandsParentsAndRestoresOnlyOneDeclaration() {
+        var a = parameter(myFixture.addClass("package test; class Outer { String value; }"));
+        var b = parameter(myFixture.addClass("package test; class Inner { String value; }"));
+        var root = new DefaultMutableTreeNode();
+        var outer = new DefaultMutableTreeNode(a);
+        outer.add(new DefaultMutableTreeNode(b));
+        root.add(outer);
+        var table = new ParamTreeTableView(new ListTreeTableModelOnColumns(root, ParamTreeTableView.COLUMN_INFOS));
+        table.setRootVisible(false);
+        table.getTree().expandRow(0);
+        table.setValueAt("outer", 0, 3);
+        table.setValueAt(true, 1, 2);
+        table.setValueAt("inner", 1, 3);
+        table.getTree().collapseRow(0);
+        table.setRowSelectionInterval(0, 0);
+        table.selectNextChange();
+        assertEquals(1, table.getSelectedRow());
+        assertTrue(table.canRestoreSelected());
+        table.selectNextChange();
+        assertEquals(0, table.getSelectedRow());
+        table.selectNextChange();
+        table.restoreSelected();
+        assertEquals("Initial description", b.getDesc());
+        assertFalse(b.getRequired());
+        assertFalse(table.canRestoreSelected());
+        assertEquals(1, table.getModifiedMap().size());
+        assertEquals("outer", a.getDesc());
+        table.selectNextChange();
+        assertEquals(0, table.getSelectedRow());
+        table.restoreSelected();
+        assertTrue(table.getModifiedMap().isEmpty());
+    }
+
+    public void testMultilineEditorGrowsWithoutChangingRowGeometryAndRestoresOnCancel() {
+        var table = table(parameter(myFixture.addClass("package test; class Multiline { String value; }")));
+        table.setSize(800, 240);
+        table.doLayout();
+        var cell = table.getCellRect(0, 3, false);
+        assertTrue(table.editCellAt(0, 3));
+        var editor = descriptionEditor(table);
+        editor.setText("Line one\nLine two\nLine three\nLine four\nLine five");
+        table.doLayout();
+        var bounds = table.getEditorComponent().getBounds();
+        assertTrue(bounds.toString(), bounds.height >= 2 * editor.getFontMetrics(editor.getFont()).getHeight());
+        assertEquals(cell.x, bounds.x);
+        assertEquals(cell.width, bounds.width);
+        assertTrue(table.getBounds().contains(bounds));
+        assertEquals(cell, table.getCellRect(0, 3, false));
+        table.getCellEditor().cancelCellEditing();
+        assertEquals("Initial description", table.getValueAt(0, 3));
+        assertFalse(table.isEditing());
+        assertEquals(cell, table.getCellRect(0, 3, false));
+    }
+
+    public void testMultilineEditorHasAFocusBorderAndFitsAboveTheBottomRow() {
+        var owner = myFixture.addClass("package test; class BottomRow { String value; }");
+        var root = new DefaultMutableTreeNode();
+        for (int i = 0; i < 4; i++) root.add(new DefaultMutableTreeNode(parameter(owner)));
+        var table = new ParamTreeTableView(new ListTreeTableModelOnColumns(root, ParamTreeTableView.COLUMN_INFOS));
+        table.setRootVisible(false);
+        table.setSize(640, table.getRowHeight() * 4);
+        table.doLayout();
+        int row = table.getRowCount() - 1;
+        var cell = table.getCellRect(row, 3, false);
+        assertTrue(table.editCellAt(row, 3));
+        descriptionEditor(table).setText("Line one\nLine two\nLine three");
+        table.doLayout();
+        var editor = (JBScrollPane) table.getEditorComponent();
+        assertTrue("The editor must have a visible boundary", editor.getInsets().top > 0);
+        assertTrue(editor.getBounds().toString(), editor.getY() < cell.y);
+        assertEquals(table.getHeight(), editor.getY() + editor.getHeight());
+        table.getCellEditor().cancelCellEditing();
+    }
+
+    public void testDescriptionRendererShowsLineBreaksWithoutChangingTheDraft() {
+        var table = table(parameter(myFixture.addClass("package test; class TextRow { String value; }")));
+        String draft = "Line one\r\nLine two\n";
+        table.setValueAt(draft, 0, 3);
+        var label = (javax.swing.JLabel) table.prepareRenderer(table.getCellRenderer(0, 3), 0, 3);
+        assertEquals("Line one ↵ Line two ↵", label.getText());
+        assertEquals(draft, table.getValueAt(0, 3));
+    }
+
     public void testDescriptionCellStartsAndCommitsThroughEditCellAt() {
         PsiClass owner = myFixture.addClass("package test; class ParamOwner { String value; }");
         DocViewParamData parameter = parameter(owner);
@@ -49,7 +207,7 @@ public final class ParamTreeTableViewTest extends LightJavaCodeInsightFixtureTes
 
         assertFalse(table.isEditing());
         assertEquals("Updated description", parameter.getDesc());
-        assertSame(parameter, table.getModifiedMap().get(owner));
+        assertSame(parameter, table.getModifiedMap().get(owner.getFields()[0]));
     }
 
     public void testDescriptionCellEditorPreservesInsertedLineFeedsAndTrailingBlankLines() {
@@ -69,7 +227,7 @@ public final class ParamTreeTableViewTest extends LightJavaCodeInsightFixtureTes
                 table.getCellEditor().stopCellEditing());
         assertEquals("The editor must preserve consecutive/trailing lines, quotes, and backslashes",
                 description, parameter.getDesc());
-        assertSame(parameter, table.getModifiedMap().get(owner));
+        assertSame(parameter, table.getModifiedMap().get(owner.getFields()[0]));
     }
 
     public void testDescriptionEditorEnterInsertsLineBreakAndPlatformPrimaryEnterCommits() {
@@ -100,7 +258,7 @@ public final class ParamTreeTableViewTest extends LightJavaCodeInsightFixtureTes
         invokeEditorAction(editor, primaryCommit);
         assertFalse("The platform primary modifier+Enter should stop cell editing", table.isEditing());
         assertEquals(expected, parameter.getDesc());
-        assertSame(parameter, table.getModifiedMap().get(owner));
+        assertSame(parameter, table.getModifiedMap().get(owner.getFields()[0]));
     }
 
     public void testDescriptionEditorEscapeCancelsDraftWithoutUpdatingModifiedMap() {
@@ -189,7 +347,7 @@ public final class ParamTreeTableViewTest extends LightJavaCodeInsightFixtureTes
         assertFalse(table.isEditing());
 
         assertFalse(parameter.getRequired());
-        assertSame(parameter, table.getModifiedMap().get(owner));
+        assertSame(parameter, table.getModifiedMap().get(owner.getFields()[0]));
     }
 
     public void testTablesHaveIndependentNameRenderers() {
@@ -252,7 +410,7 @@ public final class ParamTreeTableViewTest extends LightJavaCodeInsightFixtureTes
 
     private static DocViewParamData parameter(PsiClass owner) {
         DocViewParamData parameter = new DocViewParamData();
-        parameter.setPsiElement(owner);
+        parameter.setPsiElement(owner.getFields()[0]);
         parameter.setName("value");
         parameter.setType("String");
         parameter.setRequired(false);

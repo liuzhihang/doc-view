@@ -9,6 +9,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.text.MessageFormat;
+import java.util.List;
 import java.util.Locale;
 import java.util.Properties;
 import java.util.Set;
@@ -30,6 +31,65 @@ public final class PluginLocalizationTest extends TestCase {
             "settings.rules.required.fields",
             "settings.rules.required.parameters",
             "settings.rules.field.name.order");
+
+    public void testDocEditorCanBeFoundByItsNameAndChineseFieldEditingTerm() throws Exception {
+        String prefix = "action.liuzhihang.doc.editor.";
+        Properties english = load(BASE_BUNDLE);
+        Properties chinese = load(SIMPLIFIED_CHINESE_BUNDLE);
+        assertEquals("Doc Editor", english.getProperty(prefix + "text"));
+        String title = chinese.getProperty(prefix + "text");
+        // IDEA's multi-word action search misses "Doc Editor" inside full-width parentheses.
+        assertEquals("Doc Editor · 参数编辑器", title);
+        for (Properties bundle : List.of(english, chinese)) {
+            String description = bundle.getProperty(prefix + "description", "");
+            assertTrue(description, description.contains("JSON") && description.contains("Markdown"));
+            assertEquals(bundle.getProperty(prefix + "text"), bundle.getProperty("action.doc.editor"));
+        }
+        assertTrue(english.getProperty(prefix + "description").contains("required"));
+        assertTrue(chinese.getProperty(prefix + "description").contains("必填"));
+    }
+
+    public void testReviewActionAndConfirmationDistinguishInspectionFromUpdatingAll() throws Exception {
+        String key = "action.liuzhihang.doc.tool.window.toolbar.action.project.review.text";
+        Properties english = load(BASE_BUNDLE);
+        Properties chinese = load(SIMPLIFIED_CHINESE_BUNDLE);
+        assertEquals("Review Project Changes…", english.getProperty(key));
+        assertEquals("查看接口变更…", chinese.getProperty(key));
+        assertTrue(english.getProperty("project.review.update").contains("All"));
+        assertTrue(chinese.getProperty("project.review.update").contains("全部"));
+    }
+
+    public void testWholeCatalogActionsAndBatchPromptStateTheirScopeInBothLanguages() throws Exception {
+        String prefix = "action.liuzhihang.doc.tool.window.toolbar.action.";
+        Properties english = load(BASE_BUNDLE);
+        Properties chinese = load(SIMPLIFIED_CHINESE_BUNDLE);
+        for (String action : List.of("export", "upload")) {
+            assertTrue(english.getProperty(prefix + action + ".text").contains("All APIs"));
+            assertTrue(chinese.getProperty(prefix + action + ".text").contains("全部接口"));
+        }
+        assertTrue(english.getProperty("action.upload.all.platform").contains("All APIs"));
+        assertTrue(chinese.getProperty("action.upload.all.platform").contains("全部接口"));
+        for (Properties bundle : List.of(english, chinese)) {
+            String prompt = bundle.getProperty("upload.confirm.message");
+            assertTrue(prompt.contains("{0}") && prompt.contains("{1}") && prompt.contains("{2}"));
+        }
+    }
+
+    public void testDocumentIntegrityMessagesProtectLocalEditsBeforeRetrying() throws Exception {
+        Properties english = load(BASE_BUNDLE);
+        Properties chinese = load(SIMPLIFIED_CHINESE_BUNDLE);
+        for (String key : List.of("project.library.status.invalid", "project.library.status.inconsistent",
+                "project.export.conflict")) {
+            assertTrue(key, english.getProperty(key).toLowerCase(Locale.ROOT).contains("back up"));
+            assertTrue(key, chinese.getProperty(key).contains("备份"));
+        }
+        for (Properties bundle : List.of(english, chinese)) {
+            String conflict = bundle.getProperty("project.export.conflict");
+            assertTrue(conflict.contains("{0}"));
+            assertFalse(conflict.toLowerCase(Locale.ROOT).contains("cancel"));
+            assertFalse(conflict.contains("取消"));
+        }
+    }
 
     public void testEnglishBaseContainsOnlyEnglishUiMessages() throws Exception {
         Properties base = load(BASE_BUNDLE);

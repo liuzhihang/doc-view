@@ -31,8 +31,11 @@ public final class ProjectDocumentFormatTest extends TestCase {
         ProjectDocumentData.IndexData second = index(entry, "2026-10-25T12:30:00Z", "1".repeat(64));
 
         assertEquals(ProjectDocumentFormat.computeSnapshotId(first), ProjectDocumentFormat.computeSnapshotId(second));
+        assertReason(ProjectDocumentFormat.Reason.INVALID, () -> ProjectDocumentFormat.writeIndex(first));
         ProjectDocumentData.IndexData committed = index(entry, first.generatedAt(), ProjectDocumentFormat.computeSnapshotId(first));
         assertEquals(committed, ProjectDocumentFormat.readIndex(ProjectDocumentFormat.writeIndex(committed)));
+        var republished = index(entry, second.generatedAt(), committed.snapshotId());
+        assertEquals(republished, ProjectDocumentFormat.readIndex(ProjectDocumentFormat.writeIndex(republished)));
     }
 
     public void testDuplicateKeysAndTamperedSelfHashAreRejected() throws Exception {
@@ -113,18 +116,31 @@ public final class ProjectDocumentFormatTest extends TestCase {
                 "demo/src/main/java/example/GreetingController.java", "example.GreetingController", "greet",
                 List.of("java.lang.String"));
         ProjectDocumentFormat.validateOwnedJson(sample, "api", expected);
+        assertEquals(ProjectDocumentFormat.readApi(sample), ProjectDocumentFormat.readOwnedApi(sample, expected));
 
         ProjectDocumentIdentity wrong = ProjectDocumentIdentity.of("demo",
                 "demo/src/main/java/example/GreetingController.java", "example.GreetingController", "other",
                 List.of("java.lang.String"));
         assertReason(ProjectDocumentFormat.Reason.INCONSISTENT,
                 () -> ProjectDocumentFormat.validateOwnedJson(sample, "api", wrong));
+        assertReason(ProjectDocumentFormat.Reason.INCONSISTENT, () -> ProjectDocumentFormat.readOwnedApi(sample, wrong));
 
         String json = new String(sample, StandardCharsets.UTF_8);
         byte[] reformatted = json.replaceFirst("\\{", "{ ").getBytes(StandardCharsets.UTF_8);
         assertNotNull("Readers accept legal whitespace", ProjectDocumentFormat.readApi(reformatted));
         assertReason(ProjectDocumentFormat.Reason.INCONSISTENT,
                 () -> ProjectDocumentFormat.validateOwnedJson(reformatted, "api", expected));
+        assertReason(ProjectDocumentFormat.Reason.INCONSISTENT,
+                () -> ProjectDocumentFormat.readOwnedApi(reformatted, expected));
+    }
+
+    public void testIndexOwnershipRequiresCanonicalBytesEvenWhenTheIndexIsReadable() throws Exception {
+        byte[] index = Files.readAllBytes(EXAMPLES.resolve("index.json"));
+        ProjectDocumentFormat.validateOwnedJson(index, "index", null);
+        byte[] reformatted = (" " + new String(index, StandardCharsets.UTF_8)).getBytes(StandardCharsets.UTF_8);
+        assertEquals(ProjectDocumentFormat.readIndex(index), ProjectDocumentFormat.readIndex(reformatted));
+        assertReason(ProjectDocumentFormat.Reason.INCONSISTENT,
+                () -> ProjectDocumentFormat.validateOwnedJson(reformatted, "index", null));
     }
 
     public void testFutureSchemaOwnershipChecksCommonEnvelopeWithoutParsingPayload() {
@@ -137,9 +153,11 @@ public final class ProjectDocumentFormatTest extends TestCase {
         ProjectDocumentIdentity expected = ProjectDocumentIdentity.of("demo", "src/Api.java", "example.Api",
                 "method", List.of());
 
-        ProjectDocumentFormat.validateOwnedJson(futureJson.getBytes(StandardCharsets.UTF_8), "api", expected);
+        byte[] future = futureJson.getBytes(StandardCharsets.UTF_8);
+        ProjectDocumentFormat.validateOwnedJson(future, "api", expected);
+        assertReason(ProjectDocumentFormat.Reason.UNSUPPORTED_SCHEMA, () -> ProjectDocumentFormat.readApi(future));
         assertReason(ProjectDocumentFormat.Reason.UNSUPPORTED_SCHEMA,
-                () -> ProjectDocumentFormat.readApi(futureJson.getBytes(StandardCharsets.UTF_8)));
+                () -> ProjectDocumentFormat.readOwnedApi(future, expected));
     }
 
     public void testSerializedDetailLimitIsCheckedBeforeBuildingAnUnboundedJsonString() {

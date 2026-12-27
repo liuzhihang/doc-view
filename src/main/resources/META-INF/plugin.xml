@@ -33,7 +33,6 @@
         <applicationService serviceImplementation="com.liuzhihang.doc.view.service.impl.SpringDocViewServiceImpl"/>
 
         <applicationService serviceImplementation="com.liuzhihang.doc.view.service.impl.DubboDocViewServiceImpl"/>
-        <applicationService serviceImplementation="com.liuzhihang.doc.view.service.impl.WriterService"/>
 
         <applicationService serviceImplementation="com.liuzhihang.doc.view.service.impl.YApiServiceImpl"/>
         <applicationService serviceImplementation="com.liuzhihang.doc.view.integration.impl.YApiFacadeServiceImpl"/>
@@ -100,6 +99,8 @@
         <search.optionContributor implementation="com.liuzhihang.doc.view.config.DocViewSearchableOptionContributor"/>
         <iconMapper mappingFile="DocViewIconMappings.json"/>
 
+        <editorTabTitleProvider implementation="com.liuzhihang.doc.view.provider.ProjectDocumentTabTitleProvider"/>
+
         <toolWindow id="Doc View"
                     icon="DocViewIcons.DOC_VIEW_TOOL_WINDOW"
                     anchor="left"
@@ -142,7 +143,8 @@
         <group id="liuzhihang.doc" text="Doc View Editor Actions" popup="false" compact="true">
             <add-to-group group-id="EditorPopupMenu" anchor="first"/>
             <action id="liuzhihang.doc.view" class="com.liuzhihang.doc.view.action.PreviewAction" text="Doc View"/>
-            <action id="liuzhihang.doc.editor" class="com.liuzhihang.doc.view.action.EditorAction" text="Doc Editor"/>
+            <action id="liuzhihang.doc.editor" class="com.liuzhihang.doc.view.action.EditorAction" text="Doc Editor"
+                    description="Edit Java field descriptions and required flags, copy JSON examples, or copy a Markdown table"/>
         </group>
 
         <group id="liuzhihang.doc.upload" text="Doc Upload" popup="true">
@@ -201,7 +203,10 @@
                    icon="AllIcons.ToolbarDecorator.Export">
                 <action id="liuzhihang.doc.tool.window.toolbar.action.export"
                         class="com.liuzhihang.doc.view.action.toolbar.window.WindowExportAction"
-                        text="Export Markdown" description="Export Markdown" icon="AllIcons.ToolbarDecorator.Export"/>
+                        text="Export All APIs as Markdown" description="Export every API in the project catalog as Markdown" icon="AllIcons.ToolbarDecorator.Export"/>
+                <action id="liuzhihang.doc.tool.window.toolbar.action.project.review"
+                        class="com.liuzhihang.doc.view.action.toolbar.window.ProjectDocumentReviewAction"
+                        text="Review Project Changes…" description="Compare APIs with the generated project documentation before updating" icon="AllIcons.Actions.Diff"/>
                 <action id="liuzhihang.doc.tool.window.toolbar.action.project.export"
                         class="com.liuzhihang.doc.view.action.toolbar.window.ProjectDocumentExportAction"
                         text="Generate or Update Project Docs" description="Generate or update the current project's Markdown and JSON API documentation" icon="AllIcons.Actions.AddFile"/>
@@ -214,7 +219,7 @@
             </group>
             <action id="liuzhihang.doc.tool.window.toolbar.action.upload"
                     class="com.liuzhihang.doc.view.action.toolbar.window.WindowUploadAction"
-                    text="Upload" description="Upload documents" icon="AllIcons.Actions.Upload"/>
+                    text="Upload All APIs…" description="Upload every API in the project catalog" icon="AllIcons.Actions.Upload"/>
 
             <separator/>
             <action id="liuzhihang.doc.tool.window.toolbar.action.expand"

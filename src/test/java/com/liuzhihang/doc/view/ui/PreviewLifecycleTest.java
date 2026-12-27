@@ -1,5 +1,14 @@
 package com.liuzhihang.doc.view.ui;
 
+import com.intellij.openapi.actionSystem.ActionPlaces;
+import com.intellij.openapi.actionSystem.ActionToolbar;
+import com.intellij.openapi.actionSystem.ActionUiKind;
+import com.intellij.openapi.actionSystem.AnAction;
+import com.intellij.openapi.actionSystem.AnActionEvent;
+import com.intellij.openapi.actionSystem.DataContext;
+import com.intellij.openapi.actionSystem.ToggleAction;
+import com.intellij.openapi.command.WriteCommandAction;
+import com.intellij.openapi.fileEditor.FileDocumentManager;
 import com.intellij.openapi.editor.Editor;
 import com.intellij.openapi.editor.EditorFactory;
 import com.intellij.openapi.editor.EditorKind;
@@ -16,7 +25,9 @@ import com.intellij.openapi.Disposable;
 import com.intellij.openapi.util.registry.Registry;
 import com.intellij.openapi.util.registry.RegistryValue;
 import com.intellij.psi.PsiClass;
+import com.intellij.psi.PsiDocumentManager;
 import com.intellij.psi.PsiMethod;
+import com.intellij.testFramework.DumbModeTestUtils;
 import com.intellij.testFramework.EdtTestUtil;
 import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.testFramework.ServiceContainerUtil;
@@ -25,10 +36,13 @@ import com.intellij.openapi.progress.ProcessCanceledException;
 import com.intellij.openapi.progress.ProgressManager;
 import com.intellij.testFramework.fixtures.LightJavaCodeInsightFixtureTestCase;
 import com.intellij.ui.jcef.JBCefApp;
+import com.intellij.ui.speedSearch.SpeedSearchSupply;
+import com.intellij.util.ui.UIUtil;
 import com.intellij.util.concurrency.AppExecutorUtil;
 import org.intellij.plugins.markdown.ui.preview.MarkdownHtmlPanel;
 import org.intellij.plugins.markdown.ui.preview.html.MarkdownUtil;
 import org.jetbrains.concurrency.CancellablePromise;
+import com.liuzhihang.doc.view.config.TemplateSettings;
 import com.liuzhihang.doc.view.dto.DocView;
 import com.liuzhihang.doc.view.dto.DocViewData;
 import com.liuzhihang.doc.view.DocViewBundle;
@@ -37,6 +51,7 @@ import com.liuzhihang.doc.view.service.DocViewService;
 import com.liuzhihang.doc.view.service.impl.DubboDocViewServiceImpl;
 import com.liuzhihang.doc.view.testsupport.AnnotationStubs;
 
+import javax.swing.JButton;
 import javax.swing.JPanel;
 import java.awt.Component;
 import java.lang.reflect.Field;
@@ -51,6 +66,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.CountDownLatch;
@@ -259,6 +275,525 @@ public final class PreviewLifecycleTest extends LightJavaCodeInsightFixtureTestC
         assertNull("A failed generation must not expose stale Markdown", fieldValue(form, "currentMarkdownText", String.class));
     }
 
+    public void testTemplateSyntaxErrorIsActionableAndRetryRestoresBody() throws Exception {
+        PreviewForm form = createListForm();
+        TemplateSettings settings = TemplateSettings.getInstance(getProject());
+        String original = settings.getDubboTemplate();
+        try {
+            EdtTestUtil.runInEdtAndWait(() -> {
+                settings.setDubboTemplate("#if(");
+                initializeUi(form);
+                invoke(form, "buildDoc", new Class<?>[0]);
+            });
+            awaitPreviewStatusCallbacks();
+            String status = documentText(form);
+            assertTrue(status, status.contains("Dubbo") && status.contains("1") && status.contains("5"));
+            assertFalse(status.contains("Encountered"));
+            assertFalse(status.contains("#if("));
+            EdtTestUtil.runInEdtAndWait(() -> {
+                assertRecoveryFits(form, true);
+                assertActionEnabled(form, "action.copy", false);
+                assertActionEnabled(form, "action.export", false);
+                settings.setDubboTemplate("Repaired template");
+                fieldValue(form, "retryButton", JButton.class).doClick(0);
+                assertFalse(fieldValue(form, "editTemplateLink", JButton.class).isVisible());
+                assertAccessibleRecoveryActions(form);
+            });
+            awaitMarkdown(form, "Repaired template");
+            EdtTestUtil.runInEdtAndWait(() -> {
+                assertFalse(fieldValue(form, "retryButton", JButton.class).isVisible());
+                assertAccessibleRecoveryActions(form);
+                assertActionEnabled(form, "action.copy", true);
+                assertActionEnabled(form, "action.export", true);
+                assertEquals(1L, fieldValue(form, "loadRequest", AtomicLong.class).get());
+            });
+        } finally {
+            settings.setDubboTemplate(original);
+        }
+    }
+
+    public void testClassPreviewKeepsWholeRouteSegmentsWhenAvailable() throws Exception {
+        EdtTestUtil.runInEdtAndWait(() -> {
+            String route = "GET /v1/billing/organizations/users/by-name";
+            var item = new PreviewCatalogItem("Users", route, "Users  find(String)  " + route, "find(String)");
+            var renderer = new PreviewCatalogItem.Renderer();
+            var list = new javax.swing.JList<>(new PreviewCatalogItem[]{item});
+            javax.swing.JLabel detail = (javax.swing.JLabel) renderer.getComponent(1);
+            var metrics = detail.getFontMetrics(detail.getFont());
+            int padding = renderer.getInsets().left + renderer.getInsets().right;
+            list.setSize(padding + metrics.stringWidth("GET …/users/by-name") + 5, 100);
+            renderer.getListCellRendererComponent(list, item, 0, true, true);
+            assertEquals("GET …/users/by-name", detail.getText());
+            assertTrue(renderer.getToolTipText().contains(route));
+            list.setSize(padding + metrics.stringWidth(route), 100);
+            renderer.getListCellRendererComponent(list, item, 0, false, true);
+            assertEquals(route, detail.getText());
+        });
+    }
+
+    public void testClassPreviewSpeedSearchUsesSignaturesAndRoutesWithoutAddingRows() throws Exception {
+        PsiClass owner = myFixture.addClass("""
+                package preview;
+                import org.springframework.web.bind.annotation.*;
+                @RestController public class Directory {
+                    /** Details */
+                    @GetMapping("/organizations/warehouses/users/by-id") public void find(long id) {}
+                    /** Details */
+                    @GetMapping("/organizations/warehouses/users/by-name") public void find(String name) {}
+                    /** Status */
+                    @GetMapping("/monitor/live") public void checkHealth() {}
+                }
+                """);
+        PreviewForm form = openClassPreview(owner);
+        EdtTestUtil.runInEdtAndWait(() -> {
+            var list = fieldValue(form, "catalogList", javax.swing.JList.class);
+            var speed = SpeedSearchSupply.getSupply(list, true);
+            assertNotNull("The class preview must support IDE speed search", speed);
+            assertEquals(3, list.getModel().getSize());
+            speed.findAndSelectElement("by-name");
+            assertEquals(1, list.getSelectedIndex());
+            speed.findAndSelectElement("checkHealth");
+            assertEquals(2, list.getSelectedIndex());
+            assertEquals("Status", list.getSelectedValue().toString());
+            speed.findAndSelectElement("find(long)");
+            assertEquals(0, list.getSelectedIndex());
+            speed.findAndSelectElement("monitor/live");
+            assertEquals(2, list.getSelectedIndex());
+            assertEquals("/monitor/live", fieldValue(form, "currentDocView", DocView.class).getPath());
+            AnAction upload = previewAction(form, "action.upload");
+            upload.actionPerformed(previewEvent(upload));
+            assertNull("An off-screen toolbar must not leave an upload menu behind", fieldValue(form, "uploadMenu", JBPopup.class));
+        });
+        awaitPreviewStatusCallbacks();
+        assertTrue(documentText(form).contains("/monitor/live"));
+    }
+
+    private static final String ORIGINAL = """
+            package preview;
+            import org.springframework.web.bind.annotation.*;
+            @RestController public class RefreshApi {
+                @GetMapping("/first") public void find(int id) {}
+                @GetMapping("/second") public void find(long id) {}
+            }
+            """;
+    private static final String REORDERED = ORIGINAL.replace("first", "updated").replace("second", "other")
+            .replace("long id", "int key").replace("int id", "long id");
+
+    private void refresh(PreviewForm form) {
+        EdtTestUtil.runInEdtAndWait(() -> {
+            var action = previewAction(form, "ui.preview.refresh");
+            action.actionPerformed(previewEvent(action));
+        });
+        awaitRefresh(form);
+    }
+
+    private static void awaitRefresh(PreviewForm form) {
+        // A document commit can enqueue the load after the background queue first becomes idle.
+        Document document = fieldValue(form, "markdownDocument", Document.class);
+        var pending = Set.of(DocViewBundle.message("ui.preview.loading"), DocViewBundle.message("ui.preview.rendering"));
+        PlatformTestUtil.waitWithEventsDispatching("Preview refresh should reach a terminal state",
+                () -> !pending.contains(document.getText()), 5_000);
+    }
+
+    private void editSource(Document document, String text) {
+        WriteCommandAction.runWriteCommandAction(project, () -> document.setText(text));
+    }
+
+    public void testPinnedRefreshKeepsOverloadAcrossUnsavedReorderAndDoesNotGuessAfterRemoval() throws Exception {
+        var owner = myFixture.addClass(ORIGINAL);
+        var source = PsiDocumentManager.getInstance(project).getDocument(owner.getContainingFile());
+        var form = openClassPreview(owner);
+        var rows = fieldValue(form, "catalogList", javax.swing.JList.class);
+        EdtTestUtil.runInEdtAndWait(() -> {
+            var pin = (ToggleAction) previewAction(form, "action.pin");
+            pin.setSelected(previewEvent(pin), true);
+            rows.setSelectedIndex(1);
+        });
+        awaitPreviewStatusCallbacks();
+        assertTrue(documentText(form).contains("/second"));
+        editSource(source, REORDERED);
+        refresh(form);
+        assertEquals(0, rows.getSelectedIndex());
+        assertTrue(fieldValue(form, "pinned", Boolean.class));
+        assertTrue(documentText(form), documentText(form).contains("/updated"));
+        assertTrue(FileDocumentManager.getInstance().isDocumentUnsaved(source));
+        editSource(source, REORDERED.replace("int key", "long key"));
+        refresh(form);
+        assertEquals(-1, rows.getSelectedIndex());
+        assertEquals(DocViewBundle.message("ui.preview.refresh.missing"), documentText(form));
+        assertNoOldOutputs(form);
+        editSource(source, REORDERED.replace("long id", "boolean id"));
+        refresh(form);
+        assertEquals(-1, rows.getSelectedIndex());
+        assertEquals(DocViewBundle.message("ui.preview.refresh.missing"), documentText(form));
+        assertNoOldOutputs(form);
+        EdtTestUtil.runInEdtAndWait(() -> rows.setSelectedIndex(1));
+        awaitPreviewStatusCallbacks();
+        assertTrue(documentText(form).contains("/other"));
+    }
+
+    public void testSingleMethodRefreshUsesCurrentTemplateAndNeverFallsBackToClass() throws Exception {
+        var owner = myFixture.addClass(ORIGINAL);
+        var source = PsiDocumentManager.getInstance(project).getDocument(owner.getContainingFile());
+        var form = new PreviewForm(owner, owner.getMethods()[1]);
+        forms.add(form);
+        EdtTestUtil.runInEdtAndWait(() -> {
+            initializeUi(form);
+            invoke(form, "buildDoc", new Class<?>[0]);
+        });
+        awaitPreviewStatusCallbacks();
+        assertTrue(documentText(form).contains("/second"));
+        var settings = TemplateSettings.getInstance(project);
+        String previous = settings.getSpringTemplate();
+        try {
+            settings.setSpringTemplate("Current $DocView.path");
+            editSource(source, REORDERED);
+            refresh(form);
+            assertEquals("Current /updated", documentText(form));
+            assertEquals(1, fieldValue(form, "docViewList", List.class).size());
+            editSource(source, REORDERED.replace("long id", "double id"));
+            refresh(form);
+            assertEquals(DocViewBundle.message("ui.preview.refresh.unavailable"), documentText(form));
+            assertNoOldOutputs(form);
+            editSource(source, ORIGINAL);
+            EdtTestUtil.runInEdtAndWait(() -> fieldValue(form, "retryButton", JButton.class).doClick(0));
+            awaitRefresh(form);
+            assertEquals("Current /second", documentText(form));
+        } finally {
+            settings.setSpringTemplate(previous);
+        }
+    }
+
+    private static void assertNoOldOutputs(PreviewForm form) {
+        EdtTestUtil.runInEdtAndWait(() -> {
+            assertNull(fieldValue(form, "currentDocView", DocView.class));
+            assertNull(fieldValue(form, "currentMarkdownText", String.class));
+            assertActionEnabled(form, "action.upload", false);
+            assertActionEnabled(form, "action.copy", false);
+            assertActionEnabled(form, "action.export", false);
+            assertNull(invoke(form, "captureAllExport", new Class<?>[0]));
+        });
+    }
+
+    public void testRefreshRejectsOlderLoadsAndRendersAndCannotFollowRenamedOwner() throws Exception {
+        var owner = myFixture.addClass(ORIGINAL);
+        var source = PsiDocumentManager.getInstance(project).getDocument(owner.getContainingFile());
+        var form = openClassPreview(owner);
+        editSource(source, ORIGINAL.replace("RefreshApi", "OtherApi"));
+        EdtTestUtil.runInEdtAndWait(() -> {
+            long load = fieldValue(form, "loadRequest", AtomicLong.class).get();
+            long render = fieldValue(form, "renderRequest", AtomicLong.class).get();
+            DocView old = fieldValue(form, "currentDocView", DocView.class);
+            assertNotNull(old);
+            var action = previewAction(form, "ui.preview.refresh");
+            action.actionPerformed(previewEvent(action));
+            invoke(form, "applyDocViewList", new Class<?>[]{List.class, Map.class, List.class, long.class},
+                    List.of(old), Map.of(), List.of(), load);
+            invoke(form, "applyMarkdown", new Class<?>[]{DocView.class, String.class, String.class, long.class},
+                    old, "Stale", null, render);
+            assertNoOldOutputs(form);
+            assertActionEnabled(form, "action.upload.all", false);
+            assertActionEnabled(form, "action.export.all", false);
+            assertEquals(0, fieldValue(form, "catalogList", javax.swing.JList.class).getModel().getSize());
+        });
+        awaitRefresh(form);
+        assertEquals(DocViewBundle.message("ui.preview.refresh.unavailable"), documentText(form));
+        assertNoOldOutputs(form);
+    }
+
+    public void testRefreshDuringIndexingAndCancellationKeepsTargetForRetry() throws Exception {
+        var form = openClassPreview(myFixture.addClass(ORIGINAL));
+        var rows = fieldValue(form, "catalogList", javax.swing.JList.class);
+        EdtTestUtil.runInEdtAndWait(() -> rows.setSelectedIndex(1));
+        awaitPreviewStatusCallbacks();
+        DumbModeTestUtils.runInDumbModeSynchronously(project, () -> {
+            var action = previewAction(form, "ui.preview.refresh");
+            action.actionPerformed(previewEvent(action));
+        });
+        assertNoOldOutputs(form);
+        assertEquals(DocViewBundle.message("ui.preview.refresh.indexing"), documentText(form));
+        EdtTestUtil.runInEdtAndWait(() -> fieldValue(form, "retryButton", JButton.class).doClick(0));
+        awaitRefresh(form);
+        assertTrue(documentText(form).contains("/second"));
+        var dubbo = createListForm();
+        EdtTestUtil.runInEdtAndWait(() -> {
+            initializeUi(dubbo);
+            invoke(dubbo, "buildDoc", new Class<?>[0]);
+        });
+        awaitPreviewStatusCallbacks();
+        Disposable owner = Disposer.newDisposable();
+        try {
+            replaceListService(owner, () -> { throw new ProcessCanceledException(); });
+            refresh(dubbo);
+            assertEquals(DocViewBundle.message("ui.preview.load.cancelled"), documentText(dubbo));
+            assertNoOldOutputs(dubbo);
+        } finally {
+            Disposer.dispose(owner);
+        }
+        EdtTestUtil.runInEdtAndWait(() -> fieldValue(dubbo, "retryButton", JButton.class).doClick(0));
+        awaitRefresh(dubbo);
+        assertNotNull(fieldValue(dubbo, "currentMarkdownText", String.class));
+    }
+
+    public void testPinOnlyAffectsThisPreviewAndCloseIsAvailable() throws Exception {
+        PreviewForm first = createForm();
+        PreviewForm second = createForm();
+        EdtTestUtil.runInEdtAndWait(() -> {
+            initializeUi(first);
+            initializeUi(second);
+            ToggleAction a = (ToggleAction) previewAction(first, "action.pin");
+            ToggleAction b = (ToggleAction) previewAction(second, "action.pin");
+            try {
+                a.setSelected(previewEvent(a), true);
+                assertTrue(a.isSelected(previewEvent(a)));
+                assertFalse("Pin must not leak into another window", b.isSelected(previewEvent(b)));
+                assertActionEnabled(first, "action.preview.close", true);
+            } finally {
+                a.setSelected(previewEvent(a), false);
+            }
+        });
+    }
+
+    public void testCancelledRenderDisablesBodyActionsAndCanRetryWithoutReloading() throws Exception {
+        PreviewForm form = createListForm();
+        EdtTestUtil.runInEdtAndWait(() -> {
+            initializeUi(form);
+            assertActionEnabled(form, "action.copy", false);
+            assertActionEnabled(form, "action.export", false);
+            assertActionEnabled(form, "action.upload", false);
+            assertActionEnabled(form, "action.export.all", false);
+            assertActionEnabled(form, "action.upload.all", false);
+            invoke(form, "buildDoc", new Class<?>[0]);
+        });
+        awaitPreviewStatusCallbacks();
+        EdtTestUtil.runInEdtAndWait(() -> {
+            DocView selected = fieldValue(form, "currentDocView", DocView.class);
+            assertNotNull(selected);
+            long rendering = fieldValue(form, "renderRequest", AtomicLong.class).get();
+            long loading = fieldValue(form, "loadRequest", AtomicLong.class).get();
+            assertActionEnabled(form, "action.copy", true);
+            invoke(form, "handleRenderCancellation", new Class<?>[]{long.class}, rendering);
+            assertActionEnabled(form, "action.copy", false);
+            assertActionEnabled(form, "action.export", false);
+            assertActionEnabled(form, "action.export.all", true);
+            assertActionEnabled(form, "action.upload", true);
+            assertNull(invoke(form, "captureSingleExport", new Class<?>[0]));
+            JButton retry = fieldValue(form, "retryButton", JButton.class);
+            assertTrue(retry.isVisible());
+            assertRecoveryFits(form, false);
+            retry.doClick(0);
+            assertFalse(retry.isVisible());
+            assertAccessibleRecoveryActions(form);
+            assertSame(selected, fieldValue(form, "currentDocView", DocView.class));
+            assertEquals(loading, fieldValue(form, "loadRequest", AtomicLong.class).get());
+            assertEquals(rendering + 1, fieldValue(form, "renderRequest", AtomicLong.class).get());
+            invoke(form, "handleRenderCancellation", new Class<?>[]{long.class}, rendering);
+            assertFalse(retry.isVisible());
+        });
+        awaitPreviewStatusCallbacks();
+        EdtTestUtil.runInEdtAndWait(() -> {
+            assertActionEnabled(form, "action.copy", true);
+            assertActionEnabled(form, "action.export", true);
+            assertNotNull(invoke(form, "captureSingleExport", new Class<?>[0]));
+        });
+    }
+
+    private static void assertAccessibleRecoveryActions(PreviewForm form, JButton... expected) {
+        var context = fieldValue(form, "recoveryPanel", JPanel.class).getAccessibleContext();
+        assertEquals("Available recovery actions", expected.length, context.getAccessibleChildrenCount());
+        for (int i = 0; i < expected.length; i++) {
+            assertSame(expected[i], context.getAccessibleChild(i));
+        }
+    }
+
+    private static void assertRecoveryFits(PreviewForm form, boolean templateError) {
+        JPanel panel = fieldValue(form, "previewPanel", JPanel.class);
+        JButton retry = fieldValue(form, "retryButton", JButton.class);
+        JButton edit = fieldValue(form, "editTemplateLink", JButton.class);
+        assertTrue(retry.isVisible());
+        assertEquals(templateError, edit.isVisible());
+        if (templateError) assertAccessibleRecoveryActions(form, edit, retry);
+        else assertAccessibleRecoveryActions(form, retry);
+        for (int width : new int[]{panel.getMinimumSize().width, 600}) {
+            panel.setSize(width, 300);
+            panel.doLayout();
+            var controls = (JPanel) retry.getParent();
+            controls.doLayout();
+            for (JButton button : List.of(retry, edit)) {
+                if (!button.isVisible()) continue;
+                assertTrue(button.getText(), button.getWidth() >= button.getPreferredSize().width);
+                assertTrue(button.getText() + " exceeds the available " + width + " px",
+                        new java.awt.Rectangle(controls.getSize()).contains(button.getBounds()));
+            }
+            if (templateError) assertFalse(edit.getBounds().intersects(retry.getBounds()));
+        }
+    }
+
+    public void testLoadRetryStartsOneNewRequestAndEmptyResultDoesNotOfferRetry() throws Exception {
+        PreviewForm form = createListForm();
+        Disposable owner = Disposer.newDisposable();
+        try {
+            AtomicInteger calls = new AtomicInteger();
+            replaceListService(owner, () -> {
+                if (calls.incrementAndGet() == 1) throw new ProcessCanceledException();
+                return List.of();
+            });
+            EdtTestUtil.runInEdtAndWait(() -> {
+                initializeUi(form);
+                invoke(form, "buildDoc", new Class<?>[0]);
+            });
+            awaitMarkdown(form, DocViewBundle.message("ui.preview.load.cancelled"));
+            EdtTestUtil.runInEdtAndWait(() -> {
+                JButton retry = fieldValue(form, "retryButton", JButton.class);
+                assertTrue(retry.isVisible());
+                assertAccessibleRecoveryActions(form, retry);
+                retry.doClick(0);
+                assertFalse(retry.isVisible());
+                assertAccessibleRecoveryActions(form);
+            });
+            awaitMarkdown(form, DocViewBundle.message("ui.preview.empty"));
+            assertEquals(2, calls.get());
+            assertFalse(fieldValue(form, "retryButton", JButton.class).isVisible());
+        } finally {
+            Disposer.dispose(owner);
+        }
+    }
+
+    private static AnAction previewAction(PreviewForm form, String key) {
+        String label = DocViewBundle.message(key);
+        for (Component component : UIUtil.uiTraverser(fieldValue(form, "rootPanel", JPanel.class))) {
+            if (component instanceof ActionToolbar toolbar) {
+                for (AnAction action : toolbar.getActionGroup().getChildren(null)) {
+                    if (label.equals(action.getTemplatePresentation().getText())) return action;
+                }
+            }
+        }
+        throw new AssertionError("Missing preview action: " + label);
+    }
+
+    private static AnActionEvent previewEvent(AnAction action) {
+        return AnActionEvent.createEvent(action, DataContext.EMPTY_CONTEXT, null, ActionPlaces.UNKNOWN,
+                ActionUiKind.NONE, null);
+    }
+
+    private static void assertActionEnabled(PreviewForm form, String key, boolean expected) {
+        AnAction action = previewAction(form, key);
+        var event = previewEvent(action);
+        action.update(event);
+        assertEquals(key, expected, event.getPresentation().isEnabled());
+    }
+
+    public void testRealSpringCatalogUsesRoutesForDuplicateNamesAndKeepsTheExportName() throws Exception {
+        myFixture.addClass("""
+                package org.springframework.web.bind.annotation;
+                public @interface PostMapping { String[] value() default {}; }
+                """);
+        PsiClass owner = myFixture.addClass("""
+                package preview;
+                import org.springframework.web.bind.annotation.*;
+                @RestController public class CustomerApi {
+                    @GetMapping("/users") public void users() {}
+                    @PostMapping("/users") public void users(long id) {}
+                    @GetMapping("/health") public void health() {}
+                }
+                """);
+        PreviewForm form = openClassPreview(owner);
+        EdtTestUtil.runInEdtAndWait(() -> {
+            javax.swing.JList<?> rows = fieldValue(form, "catalogList", javax.swing.JList.class);
+            assertEquals(3, rows.getModel().getSize());
+            assertEquals("users  GET /users", rows.getModel().getElementAt(0).toString());
+            assertEquals("users  POST /users", rows.getModel().getElementAt(1).toString());
+            assertEquals("health", rows.getModel().getElementAt(2).toString());
+            assertTrue("Only colliding titles need a second line",
+                    rows.getCellBounds(0, 0).height > rows.getCellBounds(2, 2).height);
+            rows.setSelectedIndex(1);
+            DocView selected = fieldValue(form, "currentDocView", DocView.class);
+            assertEquals("POST", selected.getMethod());
+            assertEquals("users", selected.getName());
+        });
+        awaitPreviewStatusCallbacks();
+        EdtTestUtil.runInEdtAndWait(() -> {
+            String text = fieldValue(form, "currentMarkdownText", String.class);
+            assertNotNull(text);
+            assertTrue(text, text.contains("POST") && text.contains("/users"));
+            assertFalse("Random file suffix must not appear in the Markdown title", text.contains("users_"));
+        });
+    }
+
+    public void testSourceAndRequestActionsFollowTheSelectedPreview() throws Exception {
+        PsiClass owner = myFixture.addClass("""
+                package preview;
+                import org.springframework.web.bind.annotation.*;
+                @RestController public class PreviewRoutes {
+                    @GetMapping("/one") public void one() {}
+                    @GetMapping("/two") public void two() {}
+                }
+                """);
+        PreviewForm form = openClassPreview(owner);
+        EdtTestUtil.runInEdtAndWait(() -> {
+            var list = fieldValue(form, "catalogList", javax.swing.JList.class);
+            var source = previewAction(form, "search.source");
+            var http = previewAction(form, "search.http");
+            var event = previewEvent(http);
+            http.update(event);
+            assertTrue(event.getPresentation().isVisible());
+            assertActionEnabled(form, "search.source", true);
+            list.setSelectedIndex(1);
+            var method = fieldValue(form, "currentDocView", DocView.class).getPsiMethod();
+            assertEquals("two", method.getName());
+            source.actionPerformed(previewEvent(source));
+            var editor = com.intellij.openapi.fileEditor.FileEditorManager.getInstance(project).getSelectedTextEditor();
+            assertNotNull(editor);
+            assertEquals(method.getTextOffset(), editor.getCaretModel().getOffset());
+            setField(form, "currentDocView", null);
+            assertActionEnabled(form, "search.source", false);
+            assertActionEnabled(form, "search.http", false);
+        });
+    }
+
+    public void testDubboOverloadsAndEqualRoutesUseStableJavaSignatures() throws Exception {
+        PsiClass dubbo = myFixture.addClass("""
+                package preview;
+                @org.apache.dubbo.config.annotation.DubboService
+                public interface CustomerLookup {
+                    void find(long id);
+                    void find(int id);
+                }
+                """);
+        PsiClass spring = myFixture.addClass("""
+                package preview;
+                import org.springframework.web.bind.annotation.*;
+                @RestController public class FilteredCustomers {
+                    @GetMapping("/users") public void find(long id) {}
+                    @GetMapping("/users") public void find(int id) {}
+                }
+                """);
+        for (PsiClass owner : List.of(dubbo, spring)) {
+            PreviewForm form = openClassPreview(owner);
+            EdtTestUtil.runInEdtAndWait(() -> {
+                var http = previewAction(form, "search.http");
+                var event = previewEvent(http);
+                http.update(event);
+                assertEquals(owner == spring, event.getPresentation().isVisible());
+                assertActionEnabled(form, "search.source", true);
+                javax.swing.JList<?> rows = fieldValue(form, "catalogList", javax.swing.JList.class);
+                assertEquals(2, rows.getModel().getSize());
+                assertEquals("find  find(long)", rows.getModel().getElementAt(0).toString());
+                assertEquals("find  find(int)", rows.getModel().getElementAt(1).toString());
+            });
+        }
+    }
+
+    private PreviewForm openClassPreview(PsiClass owner) throws Exception {
+        PreviewForm form = createForm(owner);
+        EdtTestUtil.runInEdtAndWait(() -> {
+            initializeUi(form);
+            invoke(form, "buildDoc", new Class<?>[0]);
+        });
+        awaitPreviewStatusCallbacks();
+        return form;
+    }
+
     public void testDuplicateTitlesUseTheSelectedEntryAndWaitForTheStableEvent() throws Exception {
         PreviewForm form = createForm();
         DocView first = new DocView("Same title");
@@ -270,8 +805,9 @@ public final class PreviewLifecycleTest extends LightJavaCodeInsightFixtureTestC
         EdtTestUtil.runInEdtAndWait(() -> {
             initializeUi(form);
             fieldValue(form, "loadRequest", AtomicLong.class).set(1L);
-            invoke(form, "applyDocViewList", new Class<?>[]{List.class, Map.class, long.class},
-                    List.of(first, second), Map.of(first, "First", second, "Second"), 1L);
+            invoke(form, "applyDocViewList", new Class<?>[]{List.class, Map.class, List.class, long.class},
+                    List.of(first, second), Map.of(first, "First", second, "Second"),
+                    PreviewCatalogItem.capture(List.of(first, second)), 1L);
             javax.swing.JList<?> rows = fieldValue(form, "catalogList", javax.swing.JList.class);
             AtomicLong requests = fieldValue(form, "renderRequest", AtomicLong.class);
             assertEquals(2, rows.getModel().getSize());
@@ -283,6 +819,10 @@ public final class PreviewLifecycleTest extends LightJavaCodeInsightFixtureTestC
             rows.getSelectionModel().setValueIsAdjusting(false);
             assertEquals(initialRequest + 1, requests.get());
             assertSame(second, fieldValue(form, "currentDocView", DocView.class));
+            rows.clearSelection();
+            assertEquals("Keep the active document highlighted", 1, rows.getSelectedIndex());
+            assertSame(second, fieldValue(form, "currentDocView", DocView.class));
+            assertEquals(initialRequest + 1, requests.get());
 
             JPanel source = fieldValue(form, "previewContentPanel", JPanel.class);
             Editor editor = fieldValue(form, "markdownEditor", Editor.class);
@@ -295,7 +835,8 @@ public final class PreviewLifecycleTest extends LightJavaCodeInsightFixtureTestC
         EdtTestUtil.runInEdtAndWait(() -> {
             initializeUi(form);
             fieldValue(form, "loadRequest", AtomicLong.class).set(1L);
-            invoke(form, "applyDocViewList", new Class<?>[]{List.class, Map.class, long.class}, List.of(), Map.of(), 1L);
+            invoke(form, "applyDocViewList", new Class<?>[]{List.class, Map.class, List.class, long.class},
+                    List.of(), Map.of(), List.of(), 1L);
         });
 
         assertEquals(DocViewBundle.message("ui.preview.empty"), documentText(form));
@@ -603,6 +1144,8 @@ public final class PreviewLifecycleTest extends LightJavaCodeInsightFixtureTestC
             });
             assertTrue("The list task must execute the real service boundary", called.await(5, TimeUnit.SECONDS));
             awaitMarkdown(form, terminal);
+            assertEquals(!DocViewBundle.message("ui.preview.empty").equals(terminal),
+                    fieldValue(form, "retryButton", JButton.class).isVisible());
             assertNull(fieldValue(form, "currentMarkdownText", String.class));
             assertNull(invoke(form, "captureSingleExport", new Class<?>[0]));
         } finally {

@@ -269,7 +269,7 @@ public final class ClearCacheActionTest extends LightJavaCodeInsightFixtureTestC
     }
 
     private DtoSchemaCacheKey seedCache(DtoSchemaCacheService cache, String typeIdentity, String bodyName) {
-        DtoSchemaCacheKey key = cache.key("response", "clear-cache-safety." + typeIdentity);
+        DtoSchemaCacheKey key = cache.key(getModule(), "response", "clear-cache-safety." + typeIdentity);
         Body body = new Body();
         body.setName(bodyName);
         cache.putBody(key, body);

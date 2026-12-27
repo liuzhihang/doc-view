@@ -1,6 +1,7 @@
 package com.liuzhihang.doc.view.ui;
 
 import com.intellij.openapi.project.Project;
+import com.liuzhihang.doc.view.DocViewBundle;
 import com.liuzhihang.doc.view.dto.Body;
 import com.liuzhihang.doc.view.dto.DocView;
 import com.liuzhihang.doc.view.dto.DocViewData;
@@ -9,7 +10,6 @@ import com.liuzhihang.doc.view.dto.Param;
 import com.liuzhihang.doc.view.enums.FrameworkEnum;
 import com.liuzhihang.doc.view.utils.VelocityUtils;
 
-import java.util.ArrayList;
 import java.util.List;
 
 /** Renders templates against fixed fictional API data without scanning project PSI. */
@@ -24,42 +24,42 @@ public final class TemplatePreviewRenderer {
     }
 
     private static DocView sample(FrameworkEnum framework) {
-        DocView docView = new DocView("查询示例用户");
-        docView.setClassDesc("用于模板预览的虚构用户接口。");
-        docView.setDesc("根据示例用户编号查询虚构的用户资料。");
-        docView.setPath(framework == FrameworkEnum.DUBBO
-                ? "com.example.demo.DemoUserService.findUser"
-                : "/api/demo/users/{userId}");
-        docView.setMethod(framework == FrameworkEnum.DUBBO ? "Dubbo" : "GET");
+        boolean dubbo = framework == FrameworkEnum.DUBBO;
+        DocView docView = new DocView(DocViewBundle.message("template.sample.title"));
+        docView.setClassDesc(DocViewBundle.message("template.sample.class"));
+        docView.setDesc(DocViewBundle.message("template.sample.description"));
+        docView.setPath(dubbo ? "com.example.demo.DemoUserService.updateUser" : "/api/demo/users/{userId}");
+        docView.setMethod(dubbo ? "Dubbo" : "PUT");
         docView.setType(framework);
 
         Header header = new Header();
         header.setName("X-Request-Id");
         header.setValue("demo-request-001");
         header.setRequired(true);
-        header.setDesc("虚构的请求追踪编号");
+        header.setDesc(DocViewBundle.message("template.sample.trace"));
         docView.setHeaderList(List.of(header));
 
         Param userId = new Param();
         userId.setName("userId");
         userId.setType("Long");
         userId.setRequired(true);
-        userId.setDesc("示例用户编号");
+        userId.setDesc(DocViewBundle.message("template.sample.id"));
         userId.setExample("42");
         docView.setReqParamList(List.of(userId));
 
-        Body requestUser = body("user", "DemoUser", true, "示例用户资料");
-        requestUser.getChildList().add(body("displayName", "String", true, "显示名称"));
-        requestUser.getChildList().add(body("active", "Boolean", false, "是否启用"));
+        String displayName = DocViewBundle.message("template.sample.display.name");
+        Body requestUser = body("user", "DemoUser", true, DocViewBundle.message("template.sample.profile"));
+        requestUser.getChildList().add(body("displayName", "String", true, displayName));
+        requestUser.getChildList().add(body("active", "Boolean", false, DocViewBundle.message("template.sample.active")));
         docView.getReqBody().setChildList(List.of(requestUser));
 
-        Body responseUser = body("user", "DemoUser", true, "查询到的示例用户");
-        responseUser.getChildList().add(body("userId", "Long", true, "示例用户编号"));
-        responseUser.getChildList().add(body("displayName", "String", true, "示例用户名称"));
+        Body responseUser = body("user", "DemoUser", true, DocViewBundle.message("template.sample.updated"));
+        responseUser.getChildList().add(body("userId", "Long", true, userId.getDesc()));
+        responseUser.getChildList().add(body("displayName", "String", true, displayName));
         docView.getRespBody().setChildList(List.of(responseUser));
 
-        docView.setReqBodyExample("{\"userId\":42,\"filter\":\"active\"}");
-        docView.setRespExample("{\"success\":true,\"data\":{\"userId\":42,\"displayName\":\"示例用户\"}}");
+        docView.setReqBodyExample("{\"user\":{\"displayName\":\"Alex\",\"active\":true}}");
+        docView.setRespExample("{\"user\":{\"userId\":42,\"displayName\":\"Alex\"}}");
         return docView;
     }
 

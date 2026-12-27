@@ -23,6 +23,10 @@
 | 一个 `@RequestBody` | DTO/标量/集合使用现有有界类型解析生成 JSON；受支持元素类型的顶层数组生成可编辑的 `[]`；允许 query/header 同时存在 |
 | JSON 或 URL 编码表单 | 输出一个匹配的 Content-Type；方法级 consumes 覆盖类级声明 |
 
+文档和草稿都保留路径末尾的 `/`。例如类上声明 `@RequestMapping(value = "/users/", method = RequestMethod.POST)`，方法上只写 `@RequestMapping("/save/")`，两处都使用 `POST /users/save/`。如果声明多个路径或动作，文档仍展示首项，生成草稿会提示不支持。未限定动作时，文档的 GET 仅为展示默认值。
+
+只有查询、路径或请求头参数时，文档不再自动添加必填的表单 Content-Type。显式表单、JSON 请求体和传统未注解表单对象仍生成相应的请求头。已在 String 类型的 `@RequestHeader` 中声明 Content-Type 时，文档保留该声明。
+
 Path/Query/Form/Header 首版只支持 String、boolean、数值基本类型及对应包装类型。线上绑定名使用 Spring 的 `name`/`value`，未声明时用 Java 参数名；`@Parameter.name/in` 只影响原有文档规则，不覆盖 HTTP 绑定。
 
 标量值优先使用非空 `@Parameter.example`，其次为 Spring 绑定的有效 defaultValue（包括显式空字符串）。仍无值时，必需参数生成变量，可选 Query/Form/Header 省略；路径中已有的变量段始终替换，即使声明了 `required=false`。HTTP 必需性遵循 Spring 的 required/defaultValue，不受文档必填设置影响。缺失示例不会生成字面量 `null`。
@@ -68,7 +72,7 @@ Authorization、Proxy-Authorization、X-Api-Key、Api-Key、ApiKey（大小写�
 
 ## 工具窗口操作
 
-主工具栏保留 **刷新、导出下拉、上传、展开全部、折叠全部**。**设置** 和 **清缓存** 位于工具窗口的原生 **…** 菜单；清缓存只清所属项目的 schema 和文档查询派生内存缓存，保留 HTTP 草稿、手写 Scratch、未保存编辑和导出文档。
+主工具栏保留 **刷新、导出下拉、上传全部接口…、展开全部、折叠全部**。**设置** 和 **清缓存** 位于工具窗口的原生 **…** 菜单；清缓存只清所属项目的 schema 和文档查询派生内存缓存，保留 HTTP 草稿、手写 Scratch、未保存编辑和导出文档。
 
 目录原来的 **Open** 改为 **打开 Markdown 文档 / Open Markdown Document**；源码导航继续使用 IDEA 的导航动作。目录获得焦点后可用 Speed Search 搜索方法名、完整 Java 签名和完整方法说明；说明的搜索范围不受灰色副标题长度限制。类、模块和空节点上的文档/HTTP 动作隐藏，程序化触发也不再展开目录。
 

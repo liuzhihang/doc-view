@@ -27,7 +27,6 @@ import java.time.Instant;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Comparator;
 import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.List;
@@ -53,6 +52,7 @@ public final class ProjectDocumentFormat {
     private static final Pattern SHA256 = Pattern.compile("[a-f0-9]{64}");
     private static final Pattern CANONICAL_FORM = Pattern.compile("[A-Za-z0-9_-]{1,65536}");
     private static final Pattern INTEGER = Pattern.compile("-?(0|[1-9][0-9]*)");
+    private static final Pattern DRIVE_PATH = Pattern.compile("^[A-Za-z]:.*");
     private static final Set<String> FRAMEWORKS = Set.of("spring", "feign", "dubbo", "interface");
     private static final Set<String> HTTP_METHODS = Set.of(
             "GET", "HEAD", "POST", "PUT", "DELETE", "CONNECT", "OPTIONS", "TRACE", "PATCH");
@@ -71,25 +71,35 @@ public final class ProjectDocumentFormat {
     }
 
     public static ProjectDocumentData.ApiData readApi(byte[] bytes) {
-        JsonObject envelope = readEnvelope(bytes, "api", MAX_DOCUMENT_BYTES, Reason.INCONSISTENT);
+        return decodeApi(readEnvelope(bytes, "api", MAX_DOCUMENT_BYTES, Reason.INCONSISTENT), null);
+    }
+
+    /** Indexed details must also have the exact on-disk form and the identity of the selected entry. */
+    static ProjectDocumentData.ApiData readOwnedApi(byte[] bytes, ProjectDocumentIdentity expectedIdentity) {
+        return decodeApi(readOwnedEnvelope(bytes, "api"), expectedIdentity);
+    }
+
+    private static ProjectDocumentData.ApiData decodeApi(JsonObject envelope, ProjectDocumentIdentity expectedIdentity) {
         requireSchemaVersion(envelope, Reason.INCONSISTENT);
         JsonElement payload = envelope.get("payload");
         validateApiPayload(payload, Reason.INCONSISTENT);
+        ProjectDocumentData.ApiData api;
         try {
-            return GSON.fromJson(payload, ProjectDocumentData.ApiData.class);
+            api = GSON.fromJson(payload, ProjectDocumentData.ApiData.class);
         } catch (RuntimeException exception) {
             throw failure(Reason.INCONSISTENT, "API detail could not be decoded", exception);
         }
+        if (expectedIdentity != null && !expectedIdentity.canonicalForm().equals(api.identity().canonicalForm())) {
+            throw failure(Reason.INCONSISTENT, "API detail identity does not match its target");
+        }
+        return api;
     }
 
     public static byte[] writeIndex(ProjectDocumentData.IndexData index) {
         Objects.requireNonNull(index, "index");
         JsonElement payload = GSON.toJsonTree(index);
         validateIndexPayload(payload, Reason.INVALID);
-        String expectedSnapshotId = computeSnapshotId(index);
-        if (!expectedSnapshotId.equals(index.snapshotId())) {
-            throw failure(Reason.INVALID, "Index snapshotId does not match its payload");
-        }
+        verifySnapshotId(payload, index.snapshotId(), NO_CANCELLATION_CHECK);
         return writeEnvelope("index", payload, MAX_INDEX_BYTES);
     }
 
@@ -101,6 +111,10 @@ public final class ProjectDocumentFormat {
         Objects.requireNonNull(cancellationCheck, "cancellationCheck");
         checkCancellation(cancellationCheck);
         JsonObject envelope = readEnvelope(bytes, "index", MAX_INDEX_BYTES, Reason.INVALID, cancellationCheck);
+        return decodeIndex(envelope, cancellationCheck);
+    }
+
+    private static ProjectDocumentData.IndexData decodeIndex(JsonObject envelope, Runnable cancellationCheck) {
         requireSchemaVersion(envelope, Reason.INVALID);
         JsonElement payload = envelope.get("payload");
         validateIndexPayload(payload, Reason.INVALID, cancellationCheck);
@@ -112,46 +126,50 @@ public final class ProjectDocumentFormat {
             throw failure(Reason.INVALID, "Index payload could not be decoded", exception);
         }
         checkCancellation(cancellationCheck);
-        if (!computeSnapshotId(index, cancellationCheck).equals(index.snapshotId())) {
-            throw failure(Reason.INVALID, "Index snapshotId does not match its payload");
-        }
+        verifySnapshotId(payload, index.snapshotId(), cancellationCheck);
         checkCancellation(cancellationCheck);
         return index;
     }
 
     /** Computes the content generation id, excluding its own id and publication time. */
     public static String computeSnapshotId(ProjectDocumentData.IndexData index) {
-        return computeSnapshotId(index, NO_CANCELLATION_CHECK);
+        return computeSnapshotId(GSON.toJsonTree(Objects.requireNonNull(index, "index")), NO_CANCELLATION_CHECK);
     }
 
-    private static String computeSnapshotId(ProjectDocumentData.IndexData index, Runnable cancellationCheck) {
-        Objects.requireNonNull(index, "index");
+    private static void verifySnapshotId(JsonElement payload, String expected, Runnable cancellationCheck) {
+        if (!computeSnapshotId(payload, cancellationCheck).equals(expected)) {
+            throw failure(Reason.INVALID, "Index snapshotId does not match its payload");
+        }
+    }
+
+    private static String computeSnapshotId(JsonElement tree, Runnable cancellationCheck) {
         checkCancellation(cancellationCheck);
-        JsonElement tree = GSON.toJsonTree(index);
+        JsonObject payload = copyFields(requireObject(tree, Reason.INVALID, "index payload"));
         checkCancellation(cancellationCheck);
-        JsonObject payload = requireObject(tree, Reason.INVALID, "index payload");
         payload.remove("snapshotId");
         payload.remove("generatedAt");
         return sha256(canonicalBytes(payload, MAX_INDEX_BYTES, cancellationCheck), cancellationCheck);
     }
 
+    // Hashes exclude only top-level fields. Keep the validated entries and nested payload read-only.
+    private static JsonObject copyFields(JsonObject source) {
+        var copy = new JsonObject();
+        copy.asMap().putAll(source.asMap());
+        return copy;
+    }
+
     /** SHA-256 over exact file bytes, returned as lower-case hexadecimal. */
     public static String sha256(byte[] bytes) {
-        Objects.requireNonNull(bytes, "bytes");
-        try {
-            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
-        } catch (NoSuchAlgorithmException impossible) {
-            throw new IllegalStateException("SHA-256 is unavailable", impossible);
-        }
+        return sha256(bytes, NO_CANCELLATION_CHECK);
     }
 
     static String sha256(byte[] bytes, Runnable cancellationCheck) {
         Objects.requireNonNull(bytes, "bytes");
-        if (cancellationCheck == NO_CANCELLATION_CHECK) {
-            return sha256(bytes);
-        }
         try {
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            if (cancellationCheck == NO_CANCELLATION_CHECK) {
+                return HexFormat.of().formatHex(digest.digest(bytes));
+            }
             for (int offset = 0; offset < bytes.length; offset += 8_192) {
                 checkCancellation(cancellationCheck);
                 digest.update(bytes, offset, Math.min(8_192, bytes.length - offset));
@@ -175,23 +193,24 @@ public final class ProjectDocumentFormat {
         if (!"api".equals(kind) && !"index".equals(kind)) {
             throw failure(Reason.INCONSISTENT, "Unsupported owned JSON kind");
         }
-        JsonObject envelope = readEnvelope(bytes, kind,
-                "index".equals(kind) ? MAX_INDEX_BYTES : MAX_DOCUMENT_BYTES, Reason.INCONSISTENT);
-        int maximumBytes = "index".equals(kind) ? MAX_INDEX_BYTES : MAX_DOCUMENT_BYTES;
-        if (!Arrays.equals(bytes, canonicalFileBytes(envelope, maximumBytes))) {
-            throw failure(Reason.INCONSISTENT, "Owned JSON is not in canonical JCS+LF form");
-        }
+        JsonObject envelope = readOwnedEnvelope(bytes, kind);
         if (schemaVersion(envelope, Reason.INCONSISTENT) != SCHEMA_VERSION) {
             return;
         }
         if ("api".equals(kind)) {
-            ProjectDocumentData.ApiData api = readApi(bytes);
-            if (expectedIdentity != null && !expectedIdentity.canonicalForm().equals(api.identity().canonicalForm())) {
-                throw failure(Reason.INCONSISTENT, "API detail identity does not match its target");
-            }
+            decodeApi(envelope, expectedIdentity);
         } else {
-            readIndex(bytes);
+            decodeIndex(envelope, NO_CANCELLATION_CHECK);
         }
+    }
+
+    private static JsonObject readOwnedEnvelope(byte[] bytes, String kind) {
+        int maximumBytes = "index".equals(kind) ? MAX_INDEX_BYTES : MAX_DOCUMENT_BYTES;
+        JsonObject envelope = readEnvelope(bytes, kind, maximumBytes, Reason.INCONSISTENT);
+        if (!Arrays.equals(bytes, canonicalFileBytes(envelope, maximumBytes))) {
+            throw failure(Reason.INCONSISTENT, "Owned JSON is not in canonical JCS+LF form");
+        }
+        return envelope;
     }
 
     private static byte[] writeEnvelope(String kind, JsonElement payload, int maximumBytes) {
@@ -211,8 +230,7 @@ public final class ProjectDocumentFormat {
 
     private static byte[] canonicalFileBytes(JsonElement envelope, int maximumBytes) {
         byte[] canonical = canonicalBytes(envelope, maximumBytes - 1);
-        byte[] result = new byte[canonical.length + 1];
-        System.arraycopy(canonical, 0, result, 0, canonical.length);
+        byte[] result = Arrays.copyOf(canonical, canonical.length + 1);
         result[result.length - 1] = '\n';
         return result;
     }
@@ -249,7 +267,7 @@ public final class ProjectDocumentFormat {
         requireKeys(integrity, invalidReason, "algorithm", "value");
         requireString(integrity, "algorithm", "sha256-jcs", invalidReason);
         String actualHash = requireHash(integrity.get("value"), invalidReason, "integrity.value");
-        JsonObject unsigned = envelope.deepCopy();
+        JsonObject unsigned = copyFields(envelope);
         unsigned.remove("integrity");
         byte[] canonicalUnsigned = canonicalBytes(unsigned, maximumBytes, cancellationCheck);
         if (!sha256(canonicalUnsigned, cancellationCheck).equals(actualHash)) {
@@ -377,11 +395,7 @@ public final class ProjectDocumentFormat {
         if (value == null || value.isJsonNull()) {
             output.append("null");
         } else if (value.isJsonObject()) {
-            JsonObject object = value.getAsJsonObject();
-            TreeMap<String, JsonElement> sorted = new TreeMap<>(Comparator.naturalOrder());
-            for (Map.Entry<String, JsonElement> entry : object.entrySet()) {
-                sorted.put(entry.getKey(), entry.getValue());
-            }
+            var sorted = new TreeMap<>(value.getAsJsonObject().asMap());
             output.append('{');
             boolean first = true;
             for (Map.Entry<String, JsonElement> entry : sorted.entrySet()) {
@@ -455,12 +469,7 @@ public final class ProjectDocumentFormat {
         requireKeys(api, reason, "apiId", "identity", "name", "description", "framework", "httpMethod",
                 "httpPath", "tags", "source", "headers", "requestParameters", "requestBody", "responseBody",
                 "examples", "remark");
-        Identity identity = validateIdentity(api.get("identity"), api.get("source"), api.get("apiId"), reason);
-        validateCommonSummary(api, reason);
-        validateSource(api.get("source"), reason);
-        JsonArray tags = requireArray(api.get("tags"), reason, "tags");
-        if (tags.size() > 1_000) limit(reason, "tags exceed the item limit");
-        for (JsonElement tag : tags) requireNonBlankString(tag, reason, "tag", 4096);
+        ProjectDocumentIdentity identity = validateCommonSummary(api, reason, "tags");
         JsonArray headers = requireArray(api.get("headers"), reason, "headers");
         if (headers.size() > MAX_FIELDS_PER_API) limit(reason, "headers exceed the item limit");
         for (JsonElement headerElement : headers) validateHeader(headerElement, reason);
@@ -470,7 +479,9 @@ public final class ProjectDocumentFormat {
         validateBody(api.get("responseBody"), reason, counter);
         validateExamples(api.get("examples"), reason);
         requireString(api, "remark", null, reason, 1_048_576);
-        validateIdentityMatches(identity, api.get("source"), reason);
+        if (!identity.sourcePath().equals(api.getAsJsonObject("source").get("path").getAsString())) {
+            invalid(reason, "identity source path does not match source metadata");
+        }
     }
 
     private static void validateIndexPayload(JsonElement element, Reason reason) {
@@ -493,8 +504,7 @@ public final class ProjectDocumentFormat {
         requireNonBlankString(index.get("producerVersion"), reason, "producerVersion", 4096);
         requireHash(index.get("generatorFingerprint"), reason, "generatorFingerprint");
         requireBoolean(index.get("hasUnsavedDocuments"), reason, "hasUnsavedDocuments");
-        JsonObject markdownIndex = validateFile(index.get("markdownIndex"), reason, "markdownIndex");
-        if (!"index.md".equals(stringValue(markdownIndex.get("path")))) {
+        if (!"index.md".equals(validateFile(index.get("markdownIndex"), reason, "markdownIndex"))) {
             invalid(reason, "markdownIndex path must be index.md");
         }
         JsonArray entries = requireArray(index.get("entries"), reason, "entries");
@@ -503,40 +513,33 @@ public final class ProjectDocumentFormat {
         String previousIdentity = null;
         for (JsonElement entryElement : entries) {
             checkCancellation(cancellationCheck);
-            EntryIdentity entry = validateEntry(entryElement, reason);
-            if (!seenIdentity.add(entry.canonicalForm())) invalid(reason, "index contains duplicate identities");
-            if (previousIdentity != null && previousIdentity.compareTo(entry.canonicalForm()) >= 0) {
+            String identity = validateEntry(entryElement, reason);
+            if (!seenIdentity.add(identity)) invalid(reason, "index contains duplicate identities");
+            if (previousIdentity != null && previousIdentity.compareTo(identity) >= 0) {
                 invalid(reason, "index entries are not sorted by canonical identity");
             }
-            previousIdentity = entry.canonicalForm();
+            previousIdentity = identity;
         }
     }
 
-    private static EntryIdentity validateEntry(JsonElement element, Reason reason) {
+    private static String validateEntry(JsonElement element, Reason reason) {
         JsonObject entry = requireObject(element, reason, "entry");
         requireKeys(entry, reason, "apiId", "identity", "name", "description", "framework", "httpMethod",
                 "httpPath", "tags", "source", "markdown", "detail");
         requireHash(entry.get("apiId"), reason, "apiId");
-        Identity identity = validateIdentity(entry.get("identity"), entry.get("source"), entry.get("apiId"), reason);
-        validateCommonSummary(entry, reason);
-        validateSource(entry.get("source"), reason);
-        JsonArray tags = requireArray(entry.get("tags"), reason, "tags");
-        if (tags.size() > 1_000) limit(reason, "entry tags exceed the item limit");
-        for (JsonElement tag : tags) requireNonBlankString(tag, reason, "tag", 4096);
-        JsonObject markdown = validateFile(entry.get("markdown"), reason, "markdown");
-        JsonObject detail = validateFile(entry.get("detail"), reason, "detail");
-        String markdownPath = stringValue(markdown.get("path"));
-        String detailPath = stringValue(detail.get("path"));
-        String expectedMarkdown = "apis/" + identity.identity().pageFileName();
+        ProjectDocumentIdentity identity = validateCommonSummary(entry, reason, "entry tags");
+        String markdownPath = validateFile(entry.get("markdown"), reason, "markdown");
+        String detailPath = validateFile(entry.get("detail"), reason, "detail");
+        String expectedMarkdown = "apis/" + identity.pageFileName();
         String expectedDetail = expectedMarkdown.substring(0, expectedMarkdown.length() - 3) + ".json";
         if (!expectedMarkdown.equals(markdownPath) || !expectedDetail.equals(detailPath)) {
             invalid(reason, "entry file paths do not match its stable identity stem");
         }
-        return new EntryIdentity(identity.canonicalForm());
+        return identity.canonicalForm();
     }
 
-    private static void validateCommonSummary(JsonObject value, Reason reason) {
-        requireHash(value.get("apiId"), reason, "apiId");
+    private static ProjectDocumentIdentity validateCommonSummary(JsonObject value, Reason reason, String tagLabel) {
+        ProjectDocumentIdentity identity = validateIdentity(value, reason);
         requireNonBlankString(value.get("name"), reason, "name", 1_048_576);
         requireString(value, "description", null, reason, 1_048_576);
         String framework = requireNonBlankString(value.get("framework"), reason, "framework", 32);
@@ -548,13 +551,15 @@ public final class ProjectDocumentFormat {
         }
         JsonElement httpPath = value.get("httpPath");
         if (!httpPath.isJsonNull()) requireStringValue(httpPath, reason, "httpPath", 1_048_576);
+        validateSource(value.get("source"), reason);
+        JsonArray tags = requireArray(value.get("tags"), reason, "tags");
+        if (tags.size() > 1_000) limit(reason, tagLabel + " exceed the item limit");
+        for (JsonElement tag : tags) requireNonBlankString(tag, reason, "tag", 4096);
+        return identity;
     }
 
-    private static Identity validateIdentity(JsonElement identityElement,
-                                             JsonElement sourceElement,
-                                             JsonElement apiIdElement,
-                                             Reason reason) {
-        JsonObject identity = requireObject(identityElement, reason, "identity");
+    private static ProjectDocumentIdentity validateIdentity(JsonObject value, Reason reason) {
+        JsonObject identity = requireObject(value.get("identity"), reason, "identity");
         requireKeys(identity, reason, "module", "qualifiedClass", "methodName", "parameterTypes",
                 "fullSignature", "canonicalForm");
         String module = requireNonBlankString(identity.get("module"), reason, "identity.module", 4096);
@@ -569,7 +574,7 @@ public final class ProjectDocumentFormat {
         String fullSignature = requireNonBlankString(identity.get("fullSignature"), reason, "identity.fullSignature", 4096);
         String canonicalForm = requireNonBlankString(identity.get("canonicalForm"), reason, "identity.canonicalForm", 65536);
         if (!CANONICAL_FORM.matcher(canonicalForm).matches()) invalid(reason, "identity.canonicalForm is malformed");
-        JsonObject source = requireObject(sourceElement, reason, "source");
+        JsonObject source = requireObject(value.get("source"), reason, "source");
         String sourcePath = requireNonBlankString(source.get("path"), reason, "source.path", 4096);
         validateRelativePath(sourcePath, reason, "source.path");
         ProjectDocumentIdentity computed;
@@ -580,16 +585,9 @@ public final class ProjectDocumentFormat {
         }
         if (!computed.canonicalForm().equals(canonicalForm)) invalid(reason, "identity canonicalForm does not match its fields");
         if (!computed.displaySignature().equals(fullSignature)) invalid(reason, "identity fullSignature does not match its fields");
-        String apiId = requireHash(apiIdElement, reason, "apiId");
+        String apiId = requireHash(value.get("apiId"), reason, "apiId");
         if (!computed.sha256().equals(apiId)) invalid(reason, "apiId does not match identity");
-        return new Identity(computed, canonicalForm);
-    }
-
-    private static void validateIdentityMatches(Identity identity, JsonElement sourceElement, Reason reason) {
-        JsonObject source = requireObject(sourceElement, reason, "source");
-        if (!identity.identity().sourcePath().equals(stringValue(source.get("path")))) {
-            invalid(reason, "identity source path does not match source metadata");
-        }
+        return computed;
     }
 
     private static void validateSource(JsonElement element, Reason reason) {
@@ -603,13 +601,13 @@ public final class ProjectDocumentFormat {
         requireString(source, "basis", "ide-document-text", reason);
     }
 
-    private static JsonObject validateFile(JsonElement element, Reason reason, String field) {
+    private static String validateFile(JsonElement element, Reason reason, String field) {
         JsonObject file = requireObject(element, reason, field);
         requireKeys(file, reason, "path", "sha256");
         String path = requireNonBlankString(file.get("path"), reason, field + ".path", 4096);
         validateRelativePath(path, reason, field + ".path");
         requireHash(file.get("sha256"), reason, field + ".sha256");
-        return file;
+        return path;
     }
 
     private static void validateHeader(JsonElement element, Reason reason) {
@@ -661,7 +659,7 @@ public final class ProjectDocumentFormat {
 
     private static void validateRelativePath(String path, Reason reason, String field) {
         if (path.isEmpty() || path.startsWith("/") || path.endsWith("/") || path.indexOf('\\') >= 0
-                || path.indexOf('\0') >= 0 || path.matches("^[A-Za-z]:.*")) {
+                || path.indexOf('\0') >= 0 || DRIVE_PATH.matcher(path).matches()) {
             invalid(reason, field + " must be a normalized relative path");
         }
         for (String component : path.split("/", -1)) {
@@ -748,10 +746,6 @@ public final class ProjectDocumentFormat {
         return integer.longValue();
     }
 
-    private static String stringValue(JsonElement value) {
-        return value == null || value.isJsonNull() ? null : value.getAsString();
-    }
-
     private static void requireWellFormedUnicode(String value, Reason reason, String field) {
         for (int i = 0; i < value.length(); i++) {
             char character = value.charAt(i);
@@ -823,12 +817,6 @@ public final class ProjectDocumentFormat {
         private CancellationCheckException(RuntimeException cause) {
             super(cause);
         }
-    }
-
-    private record Identity(ProjectDocumentIdentity identity, String canonicalForm) {
-    }
-
-    private record EntryIdentity(String canonicalForm) {
     }
 
     private static final class Counter {

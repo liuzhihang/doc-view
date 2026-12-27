@@ -55,24 +55,35 @@
 - `DubboDocViewServiceImpl`：构建 Dubbo Service 方法文档。
 - `SpringPsiUtils`、`DubboPsiUtils`、`ParamPsiUtils`、`DocViewUtils`：解析路径、方法、参数、注解、字段树和示例。
 - `VelocityUtils`：消费 `DocView` 渲染 Markdown；模板变量属于当前版本的输出 contract。
-- `WriterService`：通过 IntelliJ write command 写回 Javadoc、注解或编辑器文本。
+- `ParamTreeTableView` 按字段声明维护草稿。`ParamDocEditorForm` 在 IDEA 的非模态回调中重新核对写回请求、源文件版本和字段原值，避免辅助功能事件直接修改 PSI。关闭、继续编辑或改为复制会使待执行的写回失效。`DocViewUtils.writeComment` 预检全部编辑并在一次 IntelliJ 写命令中更新注解或 Javadoc。
 - `DocViewWindowPanel`、`PreviewForm`、`ParamDocEditorForm`：导航、预览和编辑 UI。
 - `YApiServiceImpl`、`ShowDocServiceImpl`、`YuQueServiceImpl`：平台 payload 与上传业务。
-- `ProjectDocumentGenerationService`：UI 与后续 MCP 共用的显式生成入口；提交 Document 到 PSI 而不保存源文件，协调取消、项目生命周期、输入代次和发布结果。
+- `UploadReport` 按提交顺序记录平台结果和取消进度。通知只保留可供重看的结果，只有首次正常结束的混合报告可以确认重试明确失败项。
+- `ProjectDocumentGenerationService` 为 UI 和 MCP 的显式生成、UI 的变更检查协调同一项目的任务和 120 秒预算。提交 Document 到 PSI 时不保存源文件。检查只在用户选择查看时运行。
+- `ProjectDocumentReview` 复用发布器的候选编码和所有权预检，通过 `visitForReview` 在一次读锁内按身份逐页核验。Markdown 对照排除固定来源包装，字段对照排除来源捕获信息。旧内容按选择和快照重新读取，界面切换行或关闭时取消在途读取。
+- `ProjectDocumentReviewDialog.State` 只向下一次检查传递类别、查询、接口 SHA-256 和格式。新清单独立筛选并按身份恢复选择，旧候选和更新授权不复用。`ProjectDocumentSkips` 保存本次扫描的跳过总数及前 100 条只读明细，供审阅和生成结果使用。文件和 MCP 协议仍沿用原格式。
+- 确认更新后重新扫描全部输入，核对项目、输入代次、候选快照标识和跳过数。写锁内先捕获目标，再预检所有权并校验既有索引和页面摘要。未保存的目标编辑、过期的清单均阻止覆盖。筛选条件不会传给发布器，原直接生成入口仍支持恢复部分发布。
+- 普通导出和项目文档操作以实际完成的文件清单为准。IDE 后台任务在报告结果前只对清单内已有缓存且无草稿的正文做文件级刷新。项目文档另保留输出目录的 VFS 同步以发现新文件。
+- 普通 Markdown 写入与项目文档发布通过 `UnsavedDocumentOutputs` 核对当前 IDE 中待写文件的草稿。仅在单次导出期间监听编辑，后台按文件名缩小范围并核对文件身份，覆盖确认后和替换前再次检查。审阅还会检查旧页面。编辑器与磁盘之间没有跨系统事务，发布中途发生冲突时保留已完成的子集。
+- `ProjectDocumentConflicts` 仅向通知及差异区传递可识别的位置。用户选择原件后，后台验证项目根、各级路径、文件类型和大小。已有 VFS 缓存且目标没有未保存编辑时，仅刷新该文件。重新核对路径后交给 `FileEditorOpenSupport` 异步打开。这个入口不会把损坏的内容当作文档快照，也不改变搜索校验或新鲜度。
 - `ProjectDocumentSnapshotService` / `ProjectDocumentExporter`：后台 read action 内复用生成器和模板，捕获不带 PSI 的 Markdown 与结构化详情；离开 read action 后预检、暂存并逐文件原子发布，最终 `index.json` 是提交点。
 - `ProjectDocumentIndexService`：只读固定项目目录的 JSON 文档库，验证版本、路径、身份和 hash；提供状态、搜索分页、详情及 Markdown 读取。查询不扫描 PSI。
+- 用户从搜索结果发起对比时，`ProjectSearchSource` 按模块、文件和签名定位当前方法并在后台生成正文，随后校验索引和页面。`ProjectSearchComparison` 只向原生只读 Diff 提供两侧的 Markdown 正文。Spring 和 Dubbo 的字段缓存按所属模块区分同名类型。
 - `IntegrationCredentialService`：按项目和平台隔离的 PasswordSafe 访问；普通项目状态不保存新密钥。
+- `ProjectDocumentTabTitleProvider` 通过 `editorTabTitleProvider` 为当前项目接口页提供短标签。它只比对已缓存文档的 v1 首行身份与文件名，读取范围限于前 8192 个字符。不触发磁盘读取、PSI 扫描或索引加载，不参与所有权、正文完整性或新鲜度判断。
 - `DocViewWelcomeService` / `DocViewWelcomeEditorProvider`：每个项目复用一个欢迎/更新编辑器；正文使用随包 HTML/CSS 资源，完整用户指南由 GitHub 维护。
 
 ## 配置与扩展
 
 主要配置通过 `PersistentStateComponent` 持久化：`Settings`、`WindowSettings`、`TemplateSettings`、`YApiSettings`、`ShowDocSettings`、`YuQueSettings`。配置字段变化必须定义新版默认值、必要的重新配置说明、缓存失效和 UI 保存/取消行为；按[版本演进策略](intellij-compatibility.md#版本演进策略)不增加旧字段适配或跨版本迁移。
 
-`plugin.xml` 注册 service、startup activity、line marker、settings、tool window、notification、definitions scoped search 和 actions。修改 descriptor 或 extension 必须参考 [IntelliJ 兼容性](intellij-compatibility.md) 并运行相应验证。
+`plugin.xml` 注册 service、startup activity、line marker、settings、tool window、editor tab title provider、notification、definitions scoped search 和 actions。修改 descriptor 或 extension 必须参考 [IntelliJ 兼容性](intellij-compatibility.md) 并运行相应验证。
 
 配置按常规行为、生成规则、模板与输出、平台集成组织，仍使用项目级状态。凭据保留、替换和清除在 PasswordSafe 操作成功后才提交同页普通字段；未应用的密钥草稿不进入持久化状态。版本提醒是应用级偏好。旧 XML 凭据不做自动迁移或主动清理。
 
 预览和目录刷新由各自的 Disposable 所有者管理后台任务与 UI 资源。任务带请求代次，只接受仍属于当前请求的结果；关闭窗口取消任务并释放编辑器、渲染面板和监听器。模板示例预览使用固定虚构 DTO，不扫描用户项目。欢迎/更新编辑器持有 JCEF browser 并加载本地静态资源；用户点击外链后才交由默认浏览器打开 GitHub，不内嵌远程正文。
+
+显式刷新接口预览会先清空旧正文、目录、缓存及输出目标，再等编辑器内容提交到 PSI。仅当前请求启动后台读取，按原类和完整方法签名查找唯一匹配项。解析使用同一任务的进度指示器，取消后由用户决定是否重试。接口失效时不把旧操作转到同名重载。该操作不刷新项目目录或写入项目文档。
 
 项目导出身份包含模块名、项目相对源码路径、FQN 和完整方法签名，不包含行号或业务标题。它使用固定的 `docs/doc-view/`，不新增自定义 IDE 索引。Markdown 所有权 marker、JSON envelope 和内容 hash 防止接管未标记或手改文件；同进程读写锁与 `.doc-view.lock` 跨进程 writer 锁协调访问。所有输出暂存后逐文件原子替换；最终索引提交前的取消或失败可能留下部分已发布页面，按报告核对后重试，不能描述为跨文件事务。跨进程读者使用单次捕获的不可变索引字节，并校验所读取页面与该索引的 hash；旧摘要仍可查询，已被替换且 hash 不符的详情拒绝读取，不保证旧快照的页面始终可用。
 

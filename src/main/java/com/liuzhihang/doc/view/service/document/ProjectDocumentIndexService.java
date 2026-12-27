@@ -69,7 +69,11 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.BiConsumer;
+import java.util.regex.Pattern;
 
+import static com.liuzhihang.doc.view.service.document.ProjectDocumentFormat.MAX_DOCUMENT_BYTES;
+import static com.liuzhihang.doc.view.service.document.ProjectDocumentFormat.MAX_INDEX_BYTES;
 import static com.liuzhihang.doc.view.service.document.ProjectDocumentIndexStatus.Freshness;
 import static com.liuzhihang.doc.view.service.document.ProjectDocumentIndexStatus.IndexState;
 import static com.liuzhihang.doc.view.service.document.ProjectDocumentQueryException.Code;
@@ -79,10 +83,12 @@ import static com.liuzhihang.doc.view.service.document.ProjectDocumentQueryExcep
 public final class ProjectDocumentIndexService implements Disposable {
 
     public static final String DOCUMENT_ROOT = "docs/doc-view";
+    private static final String PAGE_SLUG = "[A-Za-z0-9_-][A-Za-z0-9._-]{0,47}";
+    private static final Pattern DOCUMENT_PATH = Pattern.compile(Pattern.quote(DOCUMENT_ROOT)
+            + "/(?:index|apis/" + PAGE_SLUG + "-" + PAGE_SLUG + "-[0-9a-f]{64})\\.(?:md|json)");
     private static final String INDEX_FILE = "index.json";
-    private static final int MAX_INDEX_BYTES = 32 * 1024 * 1024;
-    private static final int MAX_PAGE_BYTES = 1024 * 1024;
     private static final Duration QUERY_BUDGET = Duration.ofSeconds(5);
+    private static final Duration REVIEW_BUDGET = Duration.ofSeconds(120);
     private static final Set<String> SEARCH_FRAMEWORKS = Set.of("spring", "feign", "dubbo", "interface");
 
     private final Project project;
@@ -319,6 +325,40 @@ public final class ProjectDocumentIndexService implements Disposable {
         });
     }
 
+    /**
+     * Streams verified pairs in canonical order. Discard any accumulated results if the scan fails.
+     * Returns null only when both index files are absent on disk.
+     */
+    public @Nullable IndexData visitForReview(
+            @NotNull ProgressIndicator indicator,
+            @NotNull BiConsumer<ProjectDocumentMarkdownResult, ProjectDocumentDetailResult> visitor) {
+        return withRead(indicator, REVIEW_BUDGET, context -> {
+            Path indexPath = context.documentRoot.resolve(INDEX_FILE);
+            if (Files.notExists(indexPath, LinkOption.NOFOLLOW_LINKS)) {
+                if (Files.notExists(context.documentRoot.resolve("index.md"), LinkOption.NOFOLLOW_LINKS)) return null;
+                throw error(Code.INDEX_INCONSISTENT, "The project document index is incomplete", INDEX_FILE);
+            }
+            IndexData index = readIndex(context);
+            readIndexMarkdown(index, context);
+            Freshness freshness = freshnessFor(index.snapshotId());
+            for (EntryData entry : index.entries()) {
+                context.checkActive();
+                String markdown = readMarkdown(entry, index, context);
+                ApiData detail = readDetail(entry, index, context);
+                visitor.accept(new ProjectDocumentMarkdownResult(entry, markdown, entry.markdown().path(),
+                                index.snapshotId(), freshness),
+                        new ProjectDocumentDetailResult(entry, detail, index.snapshotId(), freshness));
+            }
+            context.checkActive();
+            // Other IDE processes can publish while this in-process read lease is held.
+            byte[] current = readBounded(indexPath, MAX_INDEX_BYTES, context.documentRoot, context);
+            if (!ProjectDocumentFormat.sha256(current, context::checkActive).equals(context.indexByteHash)) {
+                throw error(Code.SNAPSHOT_CHANGED, "The project document index changed during review");
+            }
+            return index;
+        });
+    }
+
     public @NotNull ProjectDocumentDetailResult getDetail(@NotNull String apiId,
                                                            @NotNull String expectedSnapshotId,
                                                            @NotNull ProgressIndicator indicator) {
@@ -327,56 +367,43 @@ public final class ProjectDocumentIndexService implements Disposable {
             IndexData index = readIndex(context);
             requireSnapshot(index, expectedSnapshotId);
             EntryData entry = findEntry(index, apiId);
-            String resourcePath = entry.detail().path();
-            long inconsistencyToken = inconsistencyToken(index.snapshotId(), resourcePath);
-            byte[] bytes;
-            try {
-                bytes = readEntryFile(entry, entry.detail(), ".json", MAX_PAGE_BYTES, context);
-            } catch (ProjectDocumentQueryException exception) {
-                if (exception.code() == Code.INDEX_INCONSISTENT) {
-                    markInconsistent(index.snapshotId(), resourcePath);
-                }
-                throw exception;
-            } catch (IOException unavailable) {
-                markInconsistent(index.snapshotId(), resourcePath);
-                throw new ProjectDocumentQueryException(Code.INDEX_INCONSISTENT,
-                        "The indexed API detail is missing or unreadable", entry.detail().path(), unavailable);
-            }
-            if (!ProjectDocumentFormat.sha256(bytes).equals(entry.detail().sha256())) {
-                markInconsistent(index.snapshotId(), resourcePath);
-                throw error(Code.INDEX_INCONSISTENT, "The indexed API detail no longer matches its recorded hash",
-                        entry.detail().path());
-            }
-            ApiData detail;
-            try {
-                ProjectDocumentIdentity expectedIdentity = projectIdentity(entry.identity(), entry.source());
-                ProjectDocumentFormat.validateOwnedJson(bytes, "api", expectedIdentity);
-                detail = ProjectDocumentFormat.readApi(bytes);
-                if (!summaryMatchesDetail(entry, detail)) {
-                    throw error(Code.INDEX_INCONSISTENT, "The API detail identity does not match the index",
-                            entry.detail().path());
-                }
-            } catch (ProjectDocumentQueryException exception) {
-                if (exception.code() == Code.INDEX_INCONSISTENT) {
-                    markInconsistent(index.snapshotId(), resourcePath);
-                }
-                throw exception;
-            } catch (ProjectDocumentFormat.ProjectDocumentFormatException exception) {
-                ProjectDocumentQueryException failure = formatFailure(exception, resourcePath, true);
-                if (failure.code() == Code.INDEX_INCONSISTENT) {
-                    markInconsistent(index.snapshotId(), resourcePath);
-                }
-                throw failure;
-            } catch (RuntimeException invalidDetail) {
-                markInconsistent(index.snapshotId(), resourcePath);
-                throw new ProjectDocumentQueryException(Code.INDEX_INCONSISTENT,
-                        "The indexed API detail is invalid", entry.detail().path(), invalidDetail);
-            }
-            context.checkActive();
-            clearInconsistent(index.snapshotId(), resourcePath, inconsistencyToken);
+            ApiData detail = readDetail(entry, index, context);
             return new ProjectDocumentDetailResult(entry, detail, index.snapshotId(),
                     freshnessFor(index.snapshotId()));
         });
+    }
+
+    private ApiData readDetail(EntryData entry, IndexData index, ReadContext context) {
+        String resourcePath = entry.detail().path();
+        long inconsistencyToken = inconsistencyToken(index.snapshotId(), resourcePath);
+        byte[] bytes = readEntryFile(entry, ".json", index.snapshotId(), context);
+        ApiData detail;
+        try {
+            ProjectDocumentIdentity expectedIdentity = projectIdentity(entry.identity(), entry.source());
+            detail = ProjectDocumentFormat.readOwnedApi(bytes, expectedIdentity);
+            if (!summaryMatchesDetail(entry, detail)) {
+                throw error(Code.INDEX_INCONSISTENT, "The API detail identity does not match the index",
+                        entry.detail().path());
+            }
+        } catch (ProjectDocumentQueryException exception) {
+            if (exception.code() == Code.INDEX_INCONSISTENT) {
+                markInconsistent(index.snapshotId(), resourcePath);
+            }
+            throw exception;
+        } catch (ProjectDocumentFormat.ProjectDocumentFormatException exception) {
+            ProjectDocumentQueryException failure = formatFailure(exception, resourcePath, true);
+            if (failure.code() == Code.INDEX_INCONSISTENT) {
+                markInconsistent(index.snapshotId(), resourcePath);
+            }
+            throw failure;
+        } catch (RuntimeException invalidDetail) {
+            markInconsistent(index.snapshotId(), resourcePath);
+            throw new ProjectDocumentQueryException(Code.INDEX_INCONSISTENT,
+                    "The indexed API detail is invalid", entry.detail().path(), invalidDetail);
+        }
+        context.checkActive();
+        clearInconsistent(index.snapshotId(), resourcePath, inconsistencyToken);
+        return detail;
     }
 
     public @NotNull ProjectDocumentMarkdownResult getMarkdown(@NotNull String apiId,
@@ -387,32 +414,20 @@ public final class ProjectDocumentIndexService implements Disposable {
             IndexData index = readIndex(context);
             requireSnapshot(index, expectedSnapshotId);
             EntryData entry = findEntry(index, apiId);
-            String resourcePath = entry.markdown().path();
-            long inconsistencyToken = inconsistencyToken(index.snapshotId(), resourcePath);
-            byte[] bytes;
-            try {
-                bytes = readEntryFile(entry, entry.markdown(), ".md", MAX_PAGE_BYTES, context);
-            } catch (ProjectDocumentQueryException exception) {
-                if (exception.code() == Code.INDEX_INCONSISTENT) {
-                    markInconsistent(index.snapshotId(), resourcePath);
-                }
-                throw exception;
-            } catch (IOException unavailable) {
-                markInconsistent(index.snapshotId(), resourcePath);
-                throw new ProjectDocumentQueryException(Code.INDEX_INCONSISTENT,
-                        "The indexed Markdown is missing or unreadable", entry.markdown().path(), unavailable);
-            }
-            if (!ProjectDocumentFormat.sha256(bytes).equals(entry.markdown().sha256())) {
-                markInconsistent(index.snapshotId(), resourcePath);
-                throw error(Code.INDEX_INCONSISTENT, "The indexed Markdown no longer matches its recorded hash",
-                        entry.markdown().path());
-            }
-            String markdown = decodeUtf8(bytes, index.snapshotId(), resourcePath);
-            context.checkActive();
-            clearInconsistent(index.snapshotId(), resourcePath, inconsistencyToken);
+            String markdown = readMarkdown(entry, index, context);
             return new ProjectDocumentMarkdownResult(entry, markdown, entry.markdown().path(), index.snapshotId(),
                     freshnessFor(index.snapshotId()));
         });
+    }
+
+    private String readMarkdown(EntryData entry, IndexData index, ReadContext context) {
+        String resourcePath = entry.markdown().path();
+        long inconsistencyToken = inconsistencyToken(index.snapshotId(), resourcePath);
+        byte[] bytes = readEntryFile(entry, ".md", index.snapshotId(), context);
+        String markdown = decodeUtf8(bytes, index.snapshotId(), resourcePath);
+        context.checkActive();
+        clearInconsistent(index.snapshotId(), resourcePath, inconsistencyToken);
+        return markdown;
     }
 
     public @NotNull ProjectDocumentIndexMarkdownResult getIndexMarkdown(
@@ -422,49 +437,58 @@ public final class ProjectDocumentIndexService implements Disposable {
         return withRead(indicator, context -> {
             IndexData index = readIndex(context);
             requireSnapshot(index, expectedSnapshotId);
-            FileData pointer = index.markdownIndex();
-            String resourcePath = "index.md";
-            long inconsistencyToken = inconsistencyToken(index.snapshotId(), resourcePath);
-            if (!"index.md".equals(pointer.path())) {
-                markInconsistent(index.snapshotId(), resourcePath);
-                throw error(Code.INDEX_INCONSISTENT, "The index Markdown path is invalid", pointer.path());
-            }
-            byte[] bytes;
-            try {
-                bytes = readBounded(context.documentRoot.resolve(pointer.path()), MAX_INDEX_BYTES,
-                        context.documentRoot, context);
-            } catch (ProjectDocumentQueryException exception) {
-                if (exception.code() == Code.INDEX_INVALID || exception.code() == Code.INDEX_INCONSISTENT
-                        || exception.code() == Code.IO_ERROR) {
-                    markInconsistent(index.snapshotId(), resourcePath);
-                }
-                throw exception;
-            } catch (IOException unavailable) {
-                markInconsistent(index.snapshotId(), resourcePath);
-                throw new ProjectDocumentQueryException(Code.INDEX_INCONSISTENT,
-                        "The indexed Markdown directory page is missing or unreadable", pointer.path(), unavailable);
-            }
-            if (!ProjectDocumentFormat.sha256(bytes).equals(pointer.sha256())) {
-                markInconsistent(index.snapshotId(), resourcePath);
-                throw error(Code.INDEX_INCONSISTENT, "The index Markdown no longer matches its recorded hash",
-                        pointer.path());
-            }
-            String markdown = decodeUtf8(bytes, index.snapshotId(), resourcePath);
-            context.checkActive();
-            clearInconsistent(index.snapshotId(), resourcePath, inconsistencyToken);
-            return new ProjectDocumentIndexMarkdownResult(markdown, pointer.path(), index.snapshotId(),
+            String markdown = readIndexMarkdown(index, context);
+            return new ProjectDocumentIndexMarkdownResult(markdown, index.markdownIndex().path(), index.snapshotId(),
                     freshnessFor(index.snapshotId()));
         });
     }
 
+    private String readIndexMarkdown(IndexData index, ReadContext context) {
+        FileData pointer = index.markdownIndex();
+        String resourcePath = "index.md";
+        long inconsistencyToken = inconsistencyToken(index.snapshotId(), resourcePath);
+        if (!"index.md".equals(pointer.path())) {
+            markInconsistent(index.snapshotId(), resourcePath);
+            throw error(Code.INDEX_INCONSISTENT, "The index Markdown path is invalid", pointer.path());
+        }
+        byte[] bytes;
+        try {
+            bytes = readBounded(context.documentRoot.resolve(pointer.path()), MAX_INDEX_BYTES,
+                    context.documentRoot, context);
+        } catch (ProjectDocumentQueryException exception) {
+            if (exception.code() == Code.INDEX_INVALID || exception.code() == Code.INDEX_INCONSISTENT
+                    || exception.code() == Code.IO_ERROR) {
+                markInconsistent(index.snapshotId(), resourcePath);
+            }
+            throw exception;
+        } catch (IOException unavailable) {
+            markInconsistent(index.snapshotId(), resourcePath);
+            throw new ProjectDocumentQueryException(Code.INDEX_INCONSISTENT,
+                    "The indexed Markdown directory page is missing or unreadable", pointer.path(), unavailable);
+        }
+        if (!ProjectDocumentFormat.sha256(bytes, context::checkActive).equals(pointer.sha256())) {
+            markInconsistent(index.snapshotId(), resourcePath);
+            throw error(Code.INDEX_INCONSISTENT, "The index Markdown no longer matches its recorded hash",
+                    pointer.path());
+        }
+        String markdown = decodeUtf8(bytes, index.snapshotId(), resourcePath);
+        context.checkActive();
+        clearInconsistent(index.snapshotId(), resourcePath, inconsistencyToken);
+        return markdown;
+    }
+
     private <T> T withRead(ProgressIndicator indicator, ReadOperation<T> operation) {
+        return withRead(indicator, QUERY_BUDGET, operation);
+    }
+
+    private <T> T withRead(ProgressIndicator indicator, Duration budget, ReadOperation<T> operation) {
         if (project.isDisposed()) {
             throw error(Code.PROJECT_NOT_OPEN, "The project is closed");
         }
         if (ApplicationManager.getApplication().isDispatchThread()) {
             throw error(Code.BUSY, "Project document reads must run in a background task");
         }
-        ReadContext context = new ReadContext(project, indicator, deadlineAfter(QUERY_BUDGET), cacheGeneration.get());
+        ReadContext context = new ReadContext(project, indicator, deadlineAfter(budget), cacheGeneration.get());
         boolean slotAcquired = false;
         DocumentStoreLocks.Lease lock = null;
         try {
@@ -542,6 +566,7 @@ public final class ProjectDocumentIndexService implements Disposable {
                     "The project document index path is invalid or unreadable", INDEX_FILE, invalidIndexPath);
         }
         String byteHash = ProjectDocumentFormat.sha256(bytes, context::checkActive);
+        context.indexByteHash = byteHash;
         CachedIndex cached = loadedIndex;
         if (cached != null && cached.rawByteHash().equals(byteHash)) {
             context.checkActive();
@@ -572,11 +597,30 @@ public final class ProjectDocumentIndexService implements Disposable {
         return parsed;
     }
 
-    private byte[] readEntryFile(EntryData entry,
-                                 FileData pointer,
-                                 String suffix,
-                                 int maximumBytes,
-                                 ReadContext context) throws IOException {
+    private byte[] readEntryFile(EntryData entry, String suffix, String snapshotId, ReadContext context) {
+        boolean markdown = ".md".equals(suffix);
+        FileData pointer = markdown ? entry.markdown() : entry.detail();
+        String description = markdown ? "The indexed Markdown" : "The indexed API detail";
+        try {
+            Path file = entryPath(entry, pointer, suffix, context);
+            byte[] bytes = readBounded(file, MAX_DOCUMENT_BYTES, context.documentRoot, context);
+            if (!ProjectDocumentFormat.sha256(bytes).equals(pointer.sha256())) {
+                throw error(Code.INDEX_INCONSISTENT, description + " no longer matches its recorded hash", pointer.path());
+            }
+            return bytes;
+        } catch (ProjectDocumentQueryException exception) {
+            if (exception.code() == Code.INDEX_INCONSISTENT) {
+                markInconsistent(snapshotId, pointer.path());
+            }
+            throw exception;
+        } catch (IOException unavailable) {
+            markInconsistent(snapshotId, pointer.path());
+            throw new ProjectDocumentQueryException(Code.INDEX_INCONSISTENT,
+                    description + " is missing or unreadable", pointer.path(), unavailable);
+        }
+    }
+
+    private Path entryPath(EntryData entry, FileData pointer, String suffix, ReadContext context) {
         context.checkActive();
         String expectedName = projectIdentity(entry.identity(), entry.source()).pageFileName();
         if (!expectedName.endsWith(".md")) {
@@ -606,7 +650,7 @@ public final class ProjectDocumentIndexService implements Disposable {
             throw error(Code.INDEX_INCONSISTENT, "The indexed document path escapes the document root",
                     pointer.path());
         }
-        return readBounded(file, maximumBytes, context.documentRoot, context);
+        return file;
     }
 
     private byte[] readBounded(Path path,
@@ -615,12 +659,7 @@ public final class ProjectDocumentIndexService implements Disposable {
                                ReadContext context) throws IOException {
         verifyStoreRoot(context.projectRoot, documentRoot);
         verifyNoSymlinkPath(documentRoot, path, true);
-        BasicFileAttributes attributes;
-        try {
-            attributes = Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
-        } catch (IOException missing) {
-            throw missing;
-        }
+        var attributes = Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
         if (!attributes.isRegularFile() || attributes.isSymbolicLink()) {
             throw new IOException("Indexed document path is not a regular file");
         }
@@ -667,6 +706,24 @@ public final class ProjectDocumentIndexService implements Disposable {
                 throw error(Code.INDEX_INVALID, "The project document root contains an invalid path component");
             }
         }
+    }
+
+    public static boolean isDocumentFile(String relative) {
+        return DOCUMENT_PATH.matcher(relative).matches();
+    }
+
+    /** Allows inspection of a local original, without accepting its content as a valid published document. */
+    public static Path resolveConflictFile(Path projectRoot, String relative) throws IOException {
+        if (!isDocumentFile(relative)) throw new IOException("Not a project document");
+        Path root = projectRoot.toRealPath();
+        Path file = root.resolve(relative);
+        verifyNoSymlinkPath(root, file, true);
+        var attributes = Files.readAttributes(file, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+        int limit = relative.startsWith(DOCUMENT_ROOT + "/apis/") ? MAX_DOCUMENT_BYTES : MAX_INDEX_BYTES;
+        if (!attributes.isRegularFile() || attributes.size() > limit) {
+            throw new IOException("Cannot inspect this project document");
+        }
+        return file;
     }
 
     private static void verifyNoSymlinkPath(Path documentRoot, Path target, boolean requireTarget) throws IOException {
@@ -1401,6 +1458,7 @@ public final class ProjectDocumentIndexService implements Disposable {
         private final ProgressIndicator indicator;
         private final long deadline;
         private final long cacheGeneration;
+        private String indexByteHash;
         private Path documentRoot;
         private Path projectRoot;
 
@@ -1417,7 +1475,7 @@ public final class ProjectDocumentIndexService implements Disposable {
             }
             indicator.checkCanceled();
             if (remainingNanos() <= 0) {
-                throw error(Code.TIMEOUT, "The project document query exceeded its five-second budget");
+                throw error(Code.TIMEOUT, "The project document read exceeded its time budget");
             }
         }
 

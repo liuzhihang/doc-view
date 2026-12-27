@@ -144,6 +144,23 @@ public final class ProjectDocumentExporterTest extends TestCase {
         assertFalse(Files.exists(projectRoot.resolve("docs/doc-view/index.md")));
     }
 
+    public void testPreflightReportsAllPageAndIndexConflictsInPathOrder() throws Exception {
+        var page = page("core", "src/UserApi.java", "find", List.of(), "# Find\n");
+        String markdown = "docs/doc-view/apis/" + page.identity().pageFileName();
+        var paths = List.of(markdown.replace(".md", ".json"), markdown, "docs/doc-view/index.json", "docs/doc-view/index.md");
+        Files.createDirectories(projectRoot.resolve("docs/doc-view/apis"));
+        for (String path : paths) Files.writeString(projectRoot.resolve(path), "local edits");
+
+        try {
+            export(new ProjectDocumentExporter(), List.of(page));
+            fail("Expected a single conflict listing every edited target");
+        } catch (ProjectDocumentConflictException conflict) {
+            assertEquals(paths, conflict.conflicts());
+        }
+        for (String path : paths) assertEquals("local edits", Files.readString(projectRoot.resolve(path)));
+        assertFalse(Files.exists(projectRoot.resolve("docs/doc-view/.doc-view.lock")));
+    }
+
     public void testEditedManagedPageBlocksTheWholeUpdate() throws Exception {
         ProjectDocumentPage original = page("core", "src/main/java/example/UserApi.java", "find", List.of(),
                 "# Find\n\nOriginal.\n");
@@ -254,6 +271,46 @@ public final class ProjectDocumentExporterTest extends TestCase {
         assertEquals("manual edit after preflight\n", Files.readString(existingFile));
         assertTrue(java.util.Arrays.equals(oldIndex, Files.readAllBytes(indexFile)));
         assertFalse(Files.exists(projectRoot.resolve("docs/doc-view/apis").resolve(added.identity().pageFileName())));
+        assertNoTemporaryFiles();
+    }
+
+    public void testTargetCreatedDuringLockedPreflightCancelsWholeBatch() throws Exception {
+        List<ProjectDocumentPage> pages = ProjectDocumentExporter.normalizePages(List.of(
+                page("core", "src/main/java/example/Api.java", "first", List.of(), "# First\n"),
+                page("core", "src/main/java/example/Api.java", "second", List.of(), "# Second\n")));
+        Path library = projectRoot.resolve("docs/doc-view");
+        Path target = library.resolve("apis").resolve(pages.getFirst().identity().pageFileName());
+        var indicator = new TestProgressIndicator() {
+            private int lockedPages;
+
+            @Override
+            public void checkCanceled() {
+                super.checkCanceled();
+                if (!Files.exists(library.resolve(".doc-view.lock"))) return;
+                boolean inPreflight = StackWalker.getInstance().walk(frames -> frames.anyMatch(frame ->
+                        frame.getClassName().equals(ProjectDocumentExporter.class.getName())
+                                && frame.getMethodName().equals("preflight")));
+                if (inPreflight && ++lockedPages == 2) {
+                    // The first target was absent when checked, but another writer now owns it.
+                    try {
+                        Files.writeString(target, "user-owned\n", java.nio.file.StandardOpenOption.CREATE_NEW);
+                    } catch (IOException failure) {
+                        throw new AssertionError(failure);
+                    }
+                }
+            }
+        };
+
+        try {
+            new ProjectDocumentExporter().export(projectRoot, snapshot(pages), indicator);
+            fail("expected a target created during locked preflight to cancel the batch");
+        } catch (ProjectDocumentConflictException exception) {
+            assertTrue(exception.conflicts().contains("docs/doc-view/apis/" + target.getFileName()));
+        }
+        assertEquals("user-owned\n", Files.readString(target));
+        assertFalse(Files.exists(library.resolve("apis").resolve(pages.getLast().identity().pageFileName())));
+        assertFalse(Files.exists(library.resolve("index.md")));
+        assertFalse(Files.exists(library.resolve("index.json")));
         assertNoTemporaryFiles();
     }
 
@@ -482,7 +539,7 @@ public final class ProjectDocumentExporterTest extends TestCase {
         return exporter.export(projectRoot, snapshot(pages), new TestProgressIndicator());
     }
 
-    static final class TestProgressIndicator implements ProgressIndicator {
+    static class TestProgressIndicator implements ProgressIndicator {
         private volatile boolean canceled;
 
         @Override

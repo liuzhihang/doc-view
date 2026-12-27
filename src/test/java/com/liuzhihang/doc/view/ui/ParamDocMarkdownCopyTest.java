@@ -7,13 +7,16 @@ import com.intellij.openapi.actionSystem.AnActionEvent;
 import com.intellij.openapi.actionSystem.CommonDataKeys;
 import com.intellij.openapi.actionSystem.DataContext;
 import com.intellij.openapi.application.ApplicationManager;
+import com.intellij.openapi.command.WriteCommandAction;
 import com.intellij.openapi.ide.CopyPasteManager;
 import com.intellij.openapi.progress.ProgressIndicator;
 import com.intellij.openapi.progress.ProgressManagerListener;
 import com.intellij.openapi.progress.Task;
 import com.intellij.openapi.ui.popup.JBPopup;
+import com.intellij.psi.PsiDocumentManager;
 import com.intellij.psi.PsiJavaFile;
 import com.intellij.testFramework.EdtTestUtil;
+import com.intellij.testFramework.LightProjectDescriptor;
 import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.testFramework.fixtures.LightJavaCodeInsightFixtureTestCase;
 import com.intellij.ui.components.JBScrollPane;
@@ -23,7 +26,10 @@ import com.liuzhihang.doc.view.DocViewBundle;
 import com.liuzhihang.doc.view.config.Settings;
 import com.liuzhihang.doc.view.ui.treeview.ParamTreeTableView;
 
+import javax.swing.AbstractButton;
+import javax.swing.JLabel;
 import javax.swing.JPanel;
+import javax.swing.JScrollPane;
 import java.awt.Component;
 import java.awt.Container;
 import java.awt.datatransfer.DataFlavor;
@@ -38,6 +44,11 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 
 public final class ParamDocMarkdownCopyTest extends LightJavaCodeInsightFixtureTestCase {
+
+    @Override
+    protected LightProjectDescriptor getProjectDescriptor() {
+        return JAVA_21; // Resolve java.util.List and Map, including their element types.
+    }
 
     private Boolean originalSeparateParam;
     private Transferable originalClipboard;
@@ -80,6 +91,7 @@ public final class ParamDocMarkdownCopyTest extends LightJavaCodeInsightFixtureT
             ParamTreeTableView table = field(fixture.form(), "tableView", ParamTreeTableView.class);
             int row = rowFor(table, "id");
             String originalCellDescription = String.valueOf(table.getValueAt(row, 3));
+            assertEquals("Original identifier.", originalCellDescription);
             table.setValueAt(true, row, 2);
             assertTrue("The description must be editable in the real field table", table.editCellAt(row, 3));
             assertTrue("The description editor should provide a scrollable multi-line component",
@@ -89,6 +101,8 @@ public final class ParamDocMarkdownCopyTest extends LightJavaCodeInsightFixtureT
             assertTrue("The description editor should contain a JBTextArea", view instanceof JBTextArea);
             assertEquals("The model should still contain the original value before the copy action commits editing",
                     originalCellDescription, table.getValueAt(row, 3));
+            String hint = field(fixture.form(), "draftSummary", JLabel.class).getToolTipText();
+            assertTrue(hint, hint.contains("Enter") && hint.contains("Esc"));
             ((JBTextArea) view).setText(unsavedDescription);
             assertTrue("The cell must still be editing when the copy action reads its current value", table.isEditing());
             action.actionPerformed(event(action));
@@ -148,9 +162,267 @@ public final class ParamDocMarkdownCopyTest extends LightJavaCodeInsightFixtureT
         assertEquals("clipboard-before-copy", clipboard());
     }
 
+    public void testClosingBeforeScheduledApplyPreventsWriteback() throws Exception {
+        String source = "class CloseDto { String id; }";
+        var fixture = createEditor(source);
+        var action = toolbarAction(fixture.form(), "action.apply.source");
+        EdtTestUtil.runInEdtAndWait(() -> {
+            var table = field(fixture.form(), "tableView", ParamTreeTableView.class);
+            table.setValueAt("Closed draft", 0, 3);
+            action.actionPerformed(event(action));
+            fixture.closed().set(true);
+            PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
+            assertEquals(source, myFixture.getFile().getText());
+        });
+    }
+
+    public void testSubsequentDraftChangeNeedsAnotherExplicitApply() throws Exception {
+        String source = "class NewDraftDto { String id; }";
+        var fixture = createEditor(source);
+        var action = toolbarAction(fixture.form(), "action.apply.source");
+        EdtTestUtil.runInEdtAndWait(() -> {
+            var table = field(fixture.form(), "tableView", ParamTreeTableView.class);
+            table.setValueAt("First draft", 0, 3);
+            action.actionPerformed(event(action));
+            table.setValueAt("Later draft", 0, 3);
+            PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
+            assertEquals(source, myFixture.getFile().getText());
+            assertFalse(fixture.closed().get());
+            assertEquals("Later draft", table.getValueAt(0, 3));
+            action.actionPerformed(event(action));
+            PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
+            assertTrue(fixture.closed().get());
+            assertTrue(myFixture.getFile().getText().contains("Later draft"));
+        });
+    }
+
+    public void testSwitchingToCopyWhileApplyIsQueuedNeverWritesSource() throws Exception {
+        String source = "class SwitchDto { String id; }";
+        var fixture = createEditor(source);
+        var apply = toolbarAction(fixture.form(), "action.apply.source");
+        var copy = markdownAction(fixture.form());
+        EdtTestUtil.runInEdtAndWait(() -> {
+            var table = field(fixture.form(), "tableView", ParamTreeTableView.class);
+            table.setValueAt("For review only", 0, 3);
+            apply.actionPerformed(event(apply));
+            copy.actionPerformed(event(copy));
+        });
+        await(fixture.closed()::get, "The last output should copy and close the popup");
+        EdtTestUtil.runInEdtAndWait(PlatformTestUtil::dispatchAllInvocationEventsInIdeEventQueue);
+        assertTrue(clipboard().contains("For review only"));
+        assertEquals(source, myFixture.getFile().getText());
+    }
+
+    public void testReopeningRequiredAfterAnExternalEditKeepsBothTheDraftAndNewSource() throws Exception {
+        var fixture = createEditor("class ChangedDto { String id; String name; }");
+        var action = toolbarAction(fixture.form(), "action.apply.source");
+        EdtTestUtil.runInEdtAndWait(() -> {
+            var table = field(fixture.form(), "tableView", ParamTreeTableView.class);
+            table.setValueAt("Do not publish this draft", rowFor(table, "id"), 3);
+            action.actionPerformed(event(action));
+            var document = myFixture.getEditor().getDocument();
+            WriteCommandAction.runWriteCommandAction(getProject(),
+                    () -> document.insertString(document.getTextLength(), "\n// Separate edit\n"));
+            PsiDocumentManager.getInstance(getProject()).commitDocument(document);
+            assertTrue(table.getModifiedMap().keySet().iterator().next().isValid());
+            PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
+            assertEquals("Newer source must be protected",
+                    "class ChangedDto { String id; String name; }\n// Separate edit\n", document.getText());
+            assertFalse(fixture.closed().get());
+            assertEquals(1, table.getModifiedMap().size());
+            assertEquals("Do not publish this draft", table.getValueAt(rowFor(table, "id"), 3));
+        });
+    }
+
+    public void testUpdatedExternalAnnotationConstantCannotBeReplacedByTheOldDraft() throws Exception {
+        myFixture.addClass("""
+                package io.swagger.annotations;
+                public @interface ApiModelProperty { String value(); boolean required() default false; }
+                """);
+        var labels = myFixture.addClass("""
+                package example;
+                public class Labels { public static final String TITLE = "Original"; }
+                """);
+        String original = """
+                package example;
+                import io.swagger.annotations.ApiModelProperty;
+                class RefDto { String id; @ApiModelProperty(Labels.TITLE) String name; }
+                """;
+        var fixture = createEditor(original);
+        var action = toolbarAction(fixture.form(), "action.apply.source");
+        EdtTestUtil.runInEdtAndWait(() -> {
+            var table = field(fixture.form(), "tableView", ParamTreeTableView.class);
+            assertEquals("Original", table.getValueAt(rowFor(table, "name"), 3));
+            table.setValueAt(true, rowFor(table, "name"), 2);
+            table.setValueAt("Unrelated draft", rowFor(table, "id"), 3);
+            var manager = PsiDocumentManager.getInstance(getProject());
+            var document = manager.getDocument(labels.getContainingFile());
+            assertNotNull(document);
+            WriteCommandAction.runWriteCommandAction(getProject(),
+                    () -> document.setText(document.getText().replace("Original", "Current")));
+            manager.commitDocument(document);
+            action.actionPerformed(event(action));
+            PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
+            assertEquals(original, myFixture.getFile().getText());
+            assertFalse(fixture.closed().get());
+            assertEquals(2, table.getModifiedMap().size());
+        });
+    }
+
+    public void testDraftCounterAndActionsFollowSelectionWithoutWritingSource() throws Exception {
+        var fixture = createEditor("class EditDto { String id; String name; }");
+        String source = myFixture.getFile().getText();
+        EdtTestUtil.runInEdtAndWait(() -> {
+            var form = fixture.form();
+            var table = field(form, "tableView", ParamTreeTableView.class);
+            var counter = field(form, "draftSummary", JLabel.class);
+            var next = field(form, "nextChange", AbstractButton.class);
+            var restore = field(form, "restoreField", AbstractButton.class);
+            assertEquals("EditDto", field(form, "entityLabel", JLabel.class).getText());
+            assertNull(next.getParent());
+            int id = rowFor(table, "id");
+            int name = rowFor(table, "name");
+            table.setRowSelectionInterval(id, id);
+            table.setValueAt("New description", id, 3);
+            assertEquals(DocViewBundle.message("param.draft.count", 1), counter.getText());
+            assertNotNull(next.getParent());
+            assertTrue(restore.isEnabled());
+            table.setRowSelectionInterval(name, name);
+            assertFalse(restore.isEnabled());
+            next.doClick(0);
+            assertEquals(id, table.getSelectedRow());
+            restore.doClick(0);
+            assertEquals("", table.getValueAt(id, 3));
+            assertTrue(table.getModifiedMap().isEmpty());
+            assertNull(next.getParent());
+            assertFalse(fixture.closed().get());
+            assertEquals(source, myFixture.getFile().getText());
+        });
+    }
+
+    public void testEveryOutputIsDisabledWithAnEmptyEntityAndVisibleExplanation() throws Exception {
+        var fixture = createEditor("class NothingToEdit {}");
+        EdtTestUtil.runInEdtAndWait(() -> {
+            for (String key : new String[]{"action.copy.json", "action.copy.markdown", "action.apply.source"}) {
+                var action = toolbarAction(fixture.form(), key);
+                var event = event(action);
+                action.update(event);
+                assertFalse(key, event.getPresentation().isEnabled());
+            }
+            var scroll = field(fixture.form(), "paramScrollPane", JScrollPane.class);
+            assertEquals(DocViewBundle.message("param.load.empty"), ((JLabel) scroll.getViewport().getView()).getText());
+        });
+    }
+
+    public void testCancelledLoadCanRetryWithoutReopeningOrWritingAnything() throws Exception {
+        String key = "intellij.progress.task.ignoreHeadless";
+        String previous = System.setProperty(key, "true");
+        var connection = ApplicationManager.getApplication().getMessageBus().connect();
+        var cancelled = new AtomicBoolean();
+        connection.subscribe(ProgressManagerListener.TOPIC, new ProgressManagerListener() {
+            @Override
+            public void beforeTaskStart(Task task, ProgressIndicator indicator) {
+                if (task.getProject() == getProject()
+                        && DocViewBundle.message("task.docview.parameters").equals(task.getTitle())
+                        && cancelled.compareAndSet(false, true)) indicator.cancel();
+            }
+        });
+        try {
+            var fixture = createEditor("class RetryDto { String id; }", false);
+            var scroll = field(fixture.form(), "paramScrollPane", JScrollPane.class);
+            await(() -> cancelled.get() && scroll.getViewport().getView() instanceof JPanel,
+                    "A cancelled load needs an actionable recovery panel");
+            var retry = field(fixture.form(), "retryLoad", AbstractButton.class);
+            EdtTestUtil.runInEdtAndWait(() -> retry.doClick(0));
+            await(() -> scroll.getViewport().getView() instanceof ParamTreeTableView, "Retry must load the same entity");
+            assertFalse(fixture.closed().get());
+            assertEquals("class RetryDto { String id; }", myFixture.getFile().getText());
+            assertEquals("clipboard-before-copy", clipboard());
+        } finally {
+            connection.disconnect();
+            if (previous == null) System.clearProperty(key);
+            else System.setProperty(key, previous);
+        }
+    }
+
+    public void testBothPathsToARealNestedDeclarationShareOneWriteback() throws Exception {
+        var fixture = createEditor("""
+                class Cart {
+                    java.util.List<Line> lines;
+                    java.util.Map<String, Line> named;
+                }
+                class Line { /** Line item */ String value; }
+                """);
+        EdtTestUtil.runInEdtAndWait(() -> {
+            var table = field(fixture.form(), "tableView", ParamTreeTableView.class);
+            for (int i = 0; i < table.getRowCount(); i++) table.getTree().expandRow(i);
+            int editable = 0;
+            int synthetic = 0;
+            for (int i = 0; i < table.getRowCount(); i++) {
+                if (!table.isCellEditable(i, 3)) {
+                    synthetic++;
+                    continue;
+                }
+                if ("value".equals(table.getValueAt(i, 0))) {
+                    if (editable++ == 0) {
+                        assertEquals("Line item", table.getValueAt(i, 3));
+                        table.setValueAt("Shared edit", i, 3);
+                    } else {
+                        assertEquals("Shared edit", table.getValueAt(i, 3));
+                    }
+                }
+            }
+            assertEquals("List element, Map key and value must be read-only", 3, synthetic);
+            assertEquals("Both paths must show the declaration", 2, editable);
+            assertEquals(1, table.getModifiedMap().size());
+            var apply = toolbarAction(fixture.form(), "action.apply.source");
+            apply.actionPerformed(event(apply));
+            assertFalse("An action event may not allow model changes", fixture.closed().get());
+            PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
+            assertTrue(fixture.closed().get());
+            String text = myFixture.getFile().getText();
+            assertTrue(text, text.contains("Shared edit"));
+            assertEquals(text, text.indexOf("Shared edit"), text.lastIndexOf("Shared edit"));
+        });
+    }
+
+    public void testJsonCopyPublishesTheExampleWithoutWritingTheDraft() throws Exception {
+        var fixture = createEditor("class CopyJson { String label; }");
+        String source = myFixture.getFile().getText();
+        var json = toolbarAction(fixture.form(), "action.copy.json");
+        EdtTestUtil.runInEdtAndWait(() -> {
+            var table = field(fixture.form(), "tableView", ParamTreeTableView.class);
+            table.setValueAt("Do not write", 0, 3);
+            json.actionPerformed(event(json));
+        });
+        await(fixture.closed()::get, "JSON should close the popup after a successful copy");
+        String text = clipboard();
+        assertTrue(text, text.contains("\"label\""));
+        assertFalse(text.contains("Do not write"));
+        assertEquals(source, myFixture.getFile().getText());
+    }
+
     public void testClosingBeforeBackgroundDeliveryPreservesClipboard() throws Exception {
+        checkLateCopy("action.copy.markdown", "task.docview.markdown", NextAction.CLOSE);
+    }
+
+    public void testPendingCopyCannotDiscardANewerDraft() throws Exception {
+        checkLateCopy("action.copy.markdown", "task.docview.markdown", NextAction.EDIT);
+    }
+
+    public void testPendingJsonCannotDiscardANewerDraft() throws Exception {
+        checkLateCopy("action.copy.json", "task.docview.json", NextAction.EDIT);
+    }
+
+    public void testPendingJsonCannotOverwriteALaterMarkdownCopy() throws Exception {
+        checkLateCopy("action.copy.json", "task.docview.json", NextAction.MARKDOWN);
+    }
+
+    private enum NextAction {CLOSE, EDIT, MARKDOWN}
+
+    private void checkLateCopy(String actionKey, String taskKey, NextAction next) throws Exception {
         EditorFixture fixture = createEditor("class LateCopyEntity { String name; }");
-        AnAction action = markdownAction(fixture.form());
+        AnAction action = toolbarAction(fixture.form(), actionKey);
         CountDownLatch started = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
         CountDownLatch rendered = new CountDownLatch(1);
@@ -164,7 +436,7 @@ public final class ParamDocMarkdownCopyTest extends LightJavaCodeInsightFixtureT
         connection.subscribe(ProgressManagerListener.TOPIC, new ProgressManagerListener() {
             private boolean isCopyTask(Task task) {
                 return task.getProject() == getProject()
-                        && DocViewBundle.message("task.docview.markdown").equals(task.getTitle());
+                        && DocViewBundle.message(taskKey).equals(task.getTitle());
             }
 
             @Override
@@ -174,7 +446,7 @@ public final class ParamDocMarkdownCopyTest extends LightJavaCodeInsightFixtureT
                 started.countDown();
                 try {
                     if (!release.await(10, TimeUnit.SECONDS)) {
-                        throw new AssertionError("The test did not release the Markdown task");
+                        throw new AssertionError("The test did not release the copy task");
                     }
                 } catch (InterruptedException exception) {
                     Thread.currentThread().interrupt();
@@ -189,19 +461,31 @@ public final class ParamDocMarkdownCopyTest extends LightJavaCodeInsightFixtureT
         });
         try {
             EdtTestUtil.runInEdtAndWait(() -> action.actionPerformed(event(action)));
-            await(() -> started.getCount() == 0, "The real Markdown task must start before closing the editor");
+            await(() -> started.getCount() == 0, "The real copy task must start before the next action");
             assertFalse("The test must hold an actual background task", startedOnEdt.get());
             assertEquals("The blocked task cannot have copied yet", "clipboard-before-copy", clipboard());
             EdtTestUtil.runInEdtAndWait(() -> {
-                fixture.closed().set(true);
-                CopyPasteManager.getInstance().setContents(new StringSelection("clipboard-after-close"));
+                CopyPasteManager.getInstance().setContents(new StringSelection("clipboard-after-action"));
+                switch (next) {
+                    case CLOSE -> fixture.closed().set(true);
+                    case EDIT -> field(fixture.form(), "tableView", ParamTreeTableView.class).setValueAt("New draft", 0, 3);
+                    case MARKDOWN -> {
+                        AnAction newer = markdownAction(fixture.form());
+                        newer.actionPerformed(event(newer));
+                    }
+                }
             });
+            if (next == NextAction.MARKDOWN) {
+                await(fixture.closed()::get, "A newer Markdown request must complete independently of JSON");
+                assertTrue(clipboard(), clipboard().contains("|name|String|"));
+            }
+            String expected = clipboard();
             release.countDown();
-            await(() -> rendered.getCount() == 0, "The closed editor's task must still finish rendering");
+            await(() -> rendered.getCount() == 0, "The original copy task must finish");
             PlatformTestUtil.waitForAllBackgroundActivityToCalmDown();
             EdtTestUtil.runInEdtAndWait(PlatformTestUtil::dispatchAllInvocationEventsInIdeEventQueue);
-            assertEquals("A closed popup's late result must not overwrite newer clipboard contents",
-                    "clipboard-after-close", clipboard());
+            assertEquals("A stale copy may not close the active draft", next != NextAction.EDIT, fixture.closed().get());
+            assertEquals("A stale result must not overwrite the clipboard", expected, clipboard());
         } finally {
             release.countDown();
             connection.disconnect();
@@ -211,6 +495,10 @@ public final class ParamDocMarkdownCopyTest extends LightJavaCodeInsightFixtureT
     }
 
     private EditorFixture createEditor(String source) throws Exception {
+        return createEditor(source, true);
+    }
+
+    private EditorFixture createEditor(String source, boolean awaitTable) throws Exception {
         PsiJavaFile file = (PsiJavaFile) myFixture.configureByText("CopyEntity.java", source);
         AtomicReference<ParamDocEditorForm> formReference = new AtomicReference<>();
         AtomicBoolean closed = new AtomicBoolean();
@@ -230,31 +518,37 @@ public final class ParamDocMarkdownCopyTest extends LightJavaCodeInsightFixtureT
             formReference.set(form);
         });
         ParamDocEditorForm form = formReference.get();
-        await(() -> field(form, "tableView", ParamTreeTableView.class) != null,
-                "The editor must load the actual PSI fields before copying");
+        if (awaitTable) await(() -> field(form, "tableView", ParamTreeTableView.class) != null
+                        || field(form, "paramScrollPane", JScrollPane.class).getViewport().getView() instanceof JLabel label
+                        && !label.getText().equals(DocViewBundle.message("task.docview.parameters")),
+                "The editor must finish loading the actual PSI fields before copying");
         return new EditorFixture(form, closed);
     }
 
     private AnAction markdownAction(ParamDocEditorForm form) {
+        return toolbarAction(form, "action.copy.markdown");
+    }
+
+    private AnAction toolbarAction(ParamDocEditorForm form, String key) {
         AtomicReference<AnAction> found = new AtomicReference<>();
         EdtTestUtil.runInEdtAndWait(() -> {
             JPanel toolbarPanel = field(form, "tailToolbarPanel", JPanel.class);
-            found.set(findMarkdownAction(toolbarPanel));
+            found.set(findAction(toolbarPanel, DocViewBundle.message(key)));
         });
-        assertNotNull("The standalone entity editor must offer Copy as Markdown on its toolbar", found.get());
+        assertNotNull(key, found.get());
         return found.get();
     }
 
-    private static AnAction findMarkdownAction(Component component) {
+    private static AnAction findAction(Component component, String label) {
         if (component instanceof ActionToolbar toolbar) {
             for (AnAction action : toolbar.getActionGroup().getChildren(null)) {
                 String text = action.getTemplatePresentation().getText();
-                if (text != null && text.contains("Markdown")) return action;
+                if (label.equals(text)) return action;
             }
         }
         if (component instanceof Container container) {
             for (Component child : container.getComponents()) {
-                AnAction result = findMarkdownAction(child);
+                AnAction result = findAction(child, label);
                 if (result != null) return result;
             }
         }

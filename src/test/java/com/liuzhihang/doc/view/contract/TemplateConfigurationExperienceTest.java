@@ -16,6 +16,7 @@ import com.intellij.ui.components.JBTextField;
 import com.intellij.util.ui.JBUI;
 import com.liuzhihang.doc.view.DocViewBundle;
 import com.liuzhihang.doc.view.config.Settings;
+import com.liuzhihang.doc.view.config.TemplateConfigurable;
 import com.liuzhihang.doc.view.config.TemplateSettings;
 import com.liuzhihang.doc.view.enums.FrameworkEnum;
 import com.liuzhihang.doc.view.ui.TemplatePreviewCoordinator;
@@ -72,6 +73,49 @@ public final class TemplateConfigurationExperienceTest extends LightJavaCodeInsi
         } finally {
             super.tearDown();
         }
+    }
+
+    public void testSettingsSearchSelectsTheMatchingWorkspaceWithoutApplyingOrReplacingDrafts() {
+        EdtTestUtil.runInEdtAndWait(() -> {
+            TemplateConfigurable page = new TemplateConfigurable(project);
+            try {
+                assertNull(page.enableSearch("逐级前缀"));
+                JComponent root = page.createComponent();
+                JTabbedPane tabs = component(root, "templateMainTabs", JTabbedPane.class);
+                JTabbedPane frameworks = component(root, "templateFrameworkTabs", JTabbedPane.class);
+                frameworks.setSelectedIndex(1);
+                JTextComponent prefix = component(root, "prefixSymbol2Field", JTextComponent.class);
+                String saved = Settings.getInstance(project).getPrefixSymbol2();
+                prefix.setText("draft>");
+                for (String term : List.of("逐级前缀", "  FIXED PREFIX  ", "分表", "separate tables", "合并导出", "merge export")) {
+                    Runnable reveal = page.enableSearch(term);
+                    assertNotNull(term, reveal);
+                    assertEquals("Wait until the IDE invokes the search callback", 0, tabs.getSelectedIndex());
+                    reveal.run();
+                    assertEquals(term, 1, tabs.getSelectedIndex());
+                    for (String generic : List.of("", "Doc View", "Markdown", "prefix", "前")) {
+                        assertNull(generic, page.enableSearch(generic));
+                        assertEquals(1, tabs.getSelectedIndex());
+                    }
+                    page.enableSearch(term.contains(" ") ? "Velocity" : "模板变量").run();
+                    assertEquals(0, tabs.getSelectedIndex());
+                    assertEquals(1, frameworks.getSelectedIndex());
+                    assertEquals("draft>", prefix.getText());
+                    assertEquals(saved, Settings.getInstance(project).getPrefixSymbol2());
+                    assertTrue(page.isModified());
+                }
+
+                Runnable oldSearch = page.enableSearch("per-level prefix");
+                assertNotNull(oldSearch);
+                page.disposeUIResources();
+                JComponent reopened = page.createComponent();
+                oldSearch.run();
+                assertEquals(0, component(reopened, "templateMainTabs", JTabbedPane.class).getSelectedIndex());
+                assertFalse(page.isModified());
+            } finally {
+                page.disposeUIResources();
+            }
+        });
     }
 
     public void testVariableSearchAndInsertAtCurrentCaret() {
@@ -341,7 +385,7 @@ public final class TemplateConfigurationExperienceTest extends LightJavaCodeInsi
         CountDownLatch previewCompleted = new CountDownLatch(1);
         CountDownLatch emptyPreviewShown = new CountDownLatch(1);
         CountDownLatch failedPreviewShown = new CountDownLatch(1);
-        String errorPrefix = DocViewBundle.message("template.preview.status.error", "");
+        String errorMessage = DocViewBundle.message("ui.preview.template.syntax.location", "Spring", 2, 5);
         TemplateSettingForm[] formRef = new TemplateSettingForm[1];
         JComponent[] rootRef = new JComponent[1];
         JLabel[] statusRef = new JLabel[1];
@@ -365,7 +409,7 @@ public final class TemplateConfigurationExperienceTest extends LightJavaCodeInsi
                     previewCompleted.countDown();
                 } else if (DocViewBundle.message("template.preview.status.empty").equals(text)) {
                     emptyPreviewShown.countDown();
-                } else if (text.startsWith(errorPrefix) && text.length() > errorPrefix.length()) {
+                } else if (text.equals(errorMessage)) {
                     failedPreviewShown.countDown();
                 }
             });
@@ -399,7 +443,7 @@ public final class TemplateConfigurationExperienceTest extends LightJavaCodeInsi
             TemplateActionTestSupport.click(rootRef[0], "template.preview.spring");
             WriteCommandAction.runWriteCommandAction(project,
                     () -> formRef[0].getSpringTemplateEditor().getDocument()
-                            .setText("#if($DocView.name)\nunfinished"));
+                            .setText("unfinished\n#if("));
             TemplateActionTestSupport.click(rootRef[0], "template.preview.spring");
             assertEquals(0, workspacesRef[0].getSelectedIndex());
         });
@@ -407,12 +451,39 @@ public final class TemplateConfigurationExperienceTest extends LightJavaCodeInsi
         assertTrue("The real form should expose a rendering failure in its status label",
                 awaitUiUpdate(failedPreviewShown));
         EdtTestUtil.runInEdtAndWait(() -> {
-            assertTrue("The status should include the localized render-error prefix",
-                    statusRef[0].getText().startsWith(errorPrefix));
-            assertTrue("The status should include a reason after the error prefix",
-                    statusRef[0].getText().length() > errorPrefix.length());
+            assertEquals(errorMessage, statusRef[0].getText());
             assertEquals("A failed render must not leave old Markdown visible", "",
                     previewEditorRef[0].getDocument().getImmutableCharSequence().toString());
+            JButton locate = component(rootRef[0], "locateTemplateError", JButton.class);
+            assertTrue(locate.isVisible());
+            locate.doClick();
+            EditorEx editor = formRef[0].getSpringTemplateEditor();
+            assertTrue(editor.getComponent().isVisible());
+            assertEquals("unfinished\n#if(", editor.getDocument().getText());
+            assertEquals(1, editor.getCaretModel().getLogicalPosition().line);
+            assertTrue(formRef[0].isModified());
+        });
+    }
+
+    public void testSampleExecutionErrorHasNoSyntaxNavigationAndDoesNotBlockApply() throws Exception {
+        CountDownLatch failed = new CountDownLatch(1);
+        String draft = "#evaluate(\"#if(\")";
+        EdtTestUtil.runInEdtAndWait(() -> {
+            TemplateSettingForm form = createForm();
+            JComponent root = form.createCenterPanel();
+            WriteCommandAction.runWriteCommandAction(project, () -> form.getSpringTemplateEditor().getDocument().setText(draft));
+            JLabel status = component(root, "previewStatusLabel", JLabel.class);
+            status.addPropertyChangeListener("text", event -> {
+                if (DocViewBundle.message("template.preview.sample.failed").equals(event.getNewValue())) failed.countDown();
+            });
+            TemplateActionTestSupport.click(root, "template.preview.spring");
+        });
+        assertTrue("A runtime error is separate from invalid draft syntax", awaitUiUpdate(failed));
+        EdtTestUtil.runInEdtAndWait(() -> {
+            TemplateSettingForm form = forms.getFirst();
+            assertFalse(component(form.createCenterPanel(), "locateTemplateError", JButton.class).isVisible());
+            form.apply();
+            assertEquals(draft, settings.getSpringTemplate());
         });
     }
 
@@ -433,7 +504,7 @@ public final class TemplateConfigurationExperienceTest extends LightJavaCodeInsi
         return update.getCount() == 0;
     }
 
-    public void testRestoreDefaultsChangesOnlyDraftUntilApply() {
+    public void testRestoreDefaultsChangesOnlyDraftUntilApply() throws Exception {
         String savedSpring = "# SAVED_SPRING\n";
         String savedDubbo = "# SAVED_DUBBO\n";
         settings.setSpringTemplate(savedSpring);
@@ -472,14 +543,119 @@ public final class TemplateConfigurationExperienceTest extends LightJavaCodeInsi
         String dubbo = TemplatePreviewRenderer.render(project,
                 DocViewBundle.message("template.dubbo.init"), FrameworkEnum.DUBBO);
 
-        assertTrue(spring.contains("查询示例用户"));
+        assertTrue(spring, spring.contains("PUT"));
+        assertTrue(spring.contains(DocViewBundle.message("template.sample.title")));
         assertTrue(spring.contains("/api/demo/users/{userId}"));
         assertTrue(spring.contains("42"));
-        assertTrue(dubbo.contains("查询示例用户"));
-        assertTrue(dubbo.contains("com.example.demo.DemoUserService.findUser"));
-        assertTrue(dubbo.contains("示例用户"));
+        assertTrue(dubbo.contains(DocViewBundle.message("template.sample.title")));
+        assertTrue(dubbo.contains("com.example.demo.DemoUserService.updateUser"));
         assertFalse(spring.contains("ERROR"));
         assertFalse(dubbo.contains("ERROR"));
+    }
+
+    public void testFixedSampleJsonMatchesRequestAndResponseTablesForBothFrameworks() {
+        for (FrameworkEnum framework : List.of(FrameworkEnum.SPRING, FrameworkEnum.DUBBO)) {
+            String[] sections = TemplatePreviewRenderer.render(project,
+                    "$DocView.requestBody@@$DocView.requestExample@@$DocView.responseParam@@$DocView.responseExample",
+                    framework).split("@@");
+            assertEquals(4, sections.length);
+            assertTrue(sections[0], sections[0].contains("displayName") && sections[0].contains("active"));
+            assertTrue(sections[1], sections[1].contains("{\"user\":{\"displayName\":\"Alex\",\"active\":true}}"));
+            assertTrue(sections[2], sections[2].contains("userId") && sections[2].contains("displayName"));
+            assertTrue(sections[3], sections[3].contains("{\"user\":{\"userId\":42,\"displayName\":\"Alex\"}}"));
+        }
+    }
+
+    public void testAppliedPrefixesRefreshOpenSpringPreview() throws Exception {
+        assertOpenPreviewRefreshesOnTableChanges(false);
+    }
+
+    public void testAppliedPrefixesRefreshOpenDubboPreview() throws Exception {
+        assertOpenPreviewRefreshesOnTableChanges(true);
+    }
+
+    private void assertOpenPreviewRefreshesOnTableChanges(boolean dubbo) throws Exception {
+        Settings output = Settings.getInstance(project);
+        Boolean oldSeparate = output.getSeparateParam();
+        Boolean oldMerge = output.getMergeExport();
+        String oldPrefix1 = output.getPrefixSymbol1();
+        String oldPrefix2 = output.getPrefixSymbol2();
+        CountDownLatch original = new CountDownLatch(1);
+        CountDownLatch changed = new CountDownLatch(1);
+        CountDownLatch separated = new CountDownLatch(1);
+        try {
+            output.setSeparateParam(false);
+            output.setPrefixSymbol1("");
+            output.setPrefixSymbol2("-->");
+            settings.setSpringTemplate(DocViewBundle.message("template.spring.init"));
+            settings.setDubboTemplate(DocViewBundle.message("template.dubbo.init"));
+            EdtTestUtil.runInEdtAndWait(() -> {
+                TemplateSettingForm form = createForm();
+                JComponent root = form.createCenterPanel();
+                component(root, "templateFrameworkTabs", JTabbedPane.class).setSelectedIndex(dubbo ? 1 : 0);
+                JLabel status = component(root, "previewStatusLabel", JLabel.class);
+                status.addPropertyChangeListener("text", event -> {
+                    if (!DocViewBundle.message("template.preview.status.success").equals(event.getNewValue())) return;
+                    String markdown = previewEditor(form).getDocument().getText();
+                    if (markdown.contains("|-->displayName|")) original.countDown();
+                    if (markdown.contains("|>>displayName|")) changed.countDown();
+                    if (markdown.contains("|displayName|")) separated.countDown();
+                });
+                TemplateActionTestSupport.click(root, dubbo ? "template.preview.dubbo" : "template.preview.spring");
+            });
+            assertTrue("Initial preview must show saved field prefixes", awaitUiUpdate(original));
+            TemplateSettingForm form = forms.getFirst();
+            EdtTestUtil.runInEdtAndWait(() -> {
+                JComponent root = form.createCenterPanel();
+                JTabbedPane tabs = component(root, "templateMainTabs", JTabbedPane.class);
+                tabs.setSelectedIndex(1);
+                JTextComponent prefix = component(root, "prefixSymbol2Field", JTextComponent.class);
+                JLabel status = component(root, "previewStatusLabel", JLabel.class);
+                prefix.setText("  >>  ");
+                assertEquals("-->", output.getPrefixSymbol2());
+                assertTrue(previewEditor(form).getDocument().getText().contains("|-->displayName|"));
+                form.apply();
+                assertEquals(">>", output.getPrefixSymbol2());
+                assertEquals(DocViewBundle.message("template.preview.status.loading"), status.getText());
+                assertEquals("", previewEditor(form).getDocument().getText());
+                assertEquals(1, tabs.getSelectedIndex());
+            });
+            assertTrue("Apply must refresh the preview with the saved prefix", awaitUiUpdate(changed));
+            EdtTestUtil.runInEdtAndWait(() -> {
+                JComponent root = form.createCenterPanel();
+                assertEquals(1, component(root, "templateMainTabs", JTabbedPane.class).getSelectedIndex());
+                String markdown = previewEditor(form).getDocument().getText();
+                assertTrue(markdown, markdown.contains(dubbo
+                        ? "com.example.demo.DemoUserService.updateUser" : "/api/demo/users/{userId}"));
+                assertFalse(markdown.contains("-->displayName"));
+                component(root, "prefixSymbol2Field", JTextComponent.class).setText(" >> ");
+                JCheckBox merge = component(root, "mergeExportCheckBox", JCheckBox.class);
+                merge.setSelected(!merge.isSelected());
+                form.apply();
+                assertEquals("Merge-only changes must leave the rendered sample alone",
+                        markdown, previewEditor(form).getDocument().getText());
+                component(root, "separateParamCheckBox", JCheckBox.class).setSelected(true);
+                form.apply();
+                assertEquals("", previewEditor(form).getDocument().getText());
+            });
+            assertTrue("Separate tables omit prefixes", awaitUiUpdate(separated));
+            EdtTestUtil.runInEdtAndWait(() -> {
+                JComponent root = form.createCenterPanel();
+                assertEquals(dubbo ? 1 : 0, component(root, "templateFrameworkTabs", JTabbedPane.class).getSelectedIndex());
+                assertFalse(form.isModified());
+                JLabel status = component(root, "previewStatusLabel", JLabel.class);
+                form.reset();
+                component(root, "separateParamCheckBox", JCheckBox.class).setSelected(false);
+                form.apply();
+                assertEquals(DocViewBundle.message("template.preview.status.initial"), status.getText());
+                assertFalse("Applying in source mode must not reattach a preview", isDescendant(root, status));
+            });
+        } finally {
+            output.setSeparateParam(oldSeparate);
+            output.setMergeExport(oldMerge);
+            output.setPrefixSymbol1(oldPrefix1);
+            output.setPrefixSymbol2(oldPrefix2);
+        }
     }
 
     public void testOnlyLatestPreviewResultIsDeliveredAndFailuresAreVisible() {
@@ -509,7 +685,8 @@ public final class TemplateConfigurationExperienceTest extends LightJavaCodeInsi
         uiTasks.get(uiTasks.size() - 1).run();
         assertEquals(2, results.size());
         assertFalse(results.get(1).isSuccess());
-        assertTrue(results.get(1).errorMessage().contains("line 3, column 2"));
+        assertEquals(DocViewBundle.message("template.preview.sample.failed"), results.get(1).errorMessage());
+        assertNull(results.get(1).syntaxError());
 
         coordinator.dispose();
     }
@@ -537,7 +714,72 @@ public final class TemplateConfigurationExperienceTest extends LightJavaCodeInsi
         coordinator.dispose();
     }
 
-    public void testTemplatePageAppliesAndResetsOnlyItsOutputSettings() {
+    public void testOutputExamplesReflectOnlyTheLocalDraftAndFitANarrowSettingsPage() {
+        EdtTestUtil.runInEdtAndWait(() -> {
+            Settings output = Settings.getInstance(project);
+            String savedPrefix = output.getPrefixSymbol2();
+            Boolean savedSeparate = output.getSeparateParam();
+            Boolean savedMerge = output.getMergeExport();
+            TemplateSettingForm form = createForm();
+            JComponent root = form.createCenterPanel();
+            component(root, "templateMainTabs", JTabbedPane.class).setSelectedIndex(1);
+            JPanel panel = component(root, "outputSettingsPanel", JPanel.class);
+            JCheckBox separate = component(panel, "separateParamCheckBox", JCheckBox.class);
+            JCheckBox merge = component(panel, "mergeExportCheckBox", JCheckBox.class);
+            JBTextField fixed = component(panel, "prefixSymbol1Field", JBTextField.class);
+            JBTextField level = component(panel, "prefixSymbol2Field", JBTextField.class);
+            JTextArea sample = component(panel, "fieldNameSample", JTextArea.class);
+            JLabel files = component(panel, "exportFileSample", JLabel.class);
+            assertNotNull("A draft field example should be visible alongside the settings", sample);
+            assertNotNull(files);
+            assertFalse(sample.isEditable());
+            assertSame(fixed, component(panel, "prefixSymbol1Label", JLabel.class).getLabelFor());
+            assertSame(level, component(panel, "prefixSymbol2Label", JLabel.class).getLabelFor());
+            assertNotNull(sample.getAccessibleContext().getAccessibleName());
+            String savedExample = sample.getText();
+            String savedFiles = files.getText();
+
+            separate.setSelected(false);
+            fixed.setText(" : ");
+            level.setText(" > ");
+            assertEquals("user\n:>address\n:>>city", sample.getText());
+            separate.setSelected(true);
+            assertEquals(DocViewBundle.message("template.output.fields.separate"), sample.getText());
+            assertFalse(sample.getText().contains(":>"));
+            assertTrue("Custom templates can still read the prefixes", fixed.isEnabled() && level.isEnabled());
+            separate.setSelected(false);
+            assertEquals("user\n:>address\n:>>city", sample.getText());
+            merge.setSelected(true);
+            assertEquals("UsersController.md", files.getText());
+            merge.setSelected(false);
+            assertTrue(files.getText().contains("findUser.md") && files.getText().contains("updateUser.md"));
+            fixed.setText("<html>");
+            assertEquals("user\n<html>>address\n<html>>>city", sample.getText());
+            panel.setSize(JBUI.scale(510), JBUI.scale(445));
+            layoutRecursively(panel);
+            assertTrue(fixed.getWidth() > 0 && fixed.getWidth() < panel.getWidth() / 2);
+            assertEquals(fixed.getX(), level.getX());
+            assertTrue(files.getY() > merge.getY() && merge.getY() > level.getY());
+            assertTrue(files.getWidth() >= files.getPreferredSize().width);
+            assertTrue(files.getY() + files.getHeight() <= panel.getHeight());
+            int normalWidth = panel.getPreferredSize().width;
+            level.setText(".".repeat(250));
+            layoutRecursively(panel);
+            assertEquals("A long prefix must not stretch Settings", normalWidth, panel.getPreferredSize().width);
+            JBScrollPane scroll = component(panel, "fieldNameSampleScroll", JBScrollPane.class);
+            assertTrue(scroll.getHorizontalScrollBar().isVisible());
+            assertEquals(savedPrefix, output.getPrefixSymbol2());
+            assertEquals(savedSeparate, output.getSeparateParam());
+            assertEquals(savedMerge, output.getMergeExport());
+            assertTrue(form.isModified());
+            form.reset();
+            assertEquals(savedExample, sample.getText());
+            assertEquals(savedFiles, files.getText());
+            assertFalse(form.isModified());
+        });
+    }
+
+    public void testTemplatePageAppliesAndResetsOnlyItsOutputSettings() throws Exception {
         Settings output = Settings.getInstance(project);
         Boolean oldSeparate = output.getSeparateParam();
         Boolean oldMerge = output.getMergeExport();

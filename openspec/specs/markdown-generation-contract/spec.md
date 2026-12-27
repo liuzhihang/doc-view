@@ -37,9 +37,19 @@
 - **AND** 显式 `required=false` 或非哨兵 `defaultValue` 仍按 Spring 规则映射为可选
 
 #### Scenario: 仅移除推断出的无 body GET/HEAD FORM Header
-- **WHEN** Spring GET 或已解析为 HEAD 的方法没有 `@RequestBody`，且没有显式 `Content-Type` 请求头
+- **WHEN** Spring GET 或已解析为 HEAD 的方法没有 `@RequestBody`
 - **THEN** Header 列表不生成推断的 FORM `Content-Type`
-- **AND** `DocView.contentType` 不变，显式请求头、带 `@RequestBody` 的内容类型以及其他 HTTP method 的既有行为不变
+- **AND** 保留显式请求头，内部类型不变
+
+#### Scenario: 无请求体的映射
+- **WHEN** Spring 方法没有请求参数，或只含 PathVariable、RequestHeader、普通 RequestParam，且没有显式表单或 JSON 请求体
+- **THEN** 不生成推断的表单 Content-Type，包括 GET、HEAD、POST 和 DELETE
+- **AND** DocView.contentType 内部值不变，显式字符串请求头不被重复添加或覆盖
+
+#### Scenario: JSON 请求体或显式表单
+- **WHEN** 声明 RequestBody，或非 GET/HEAD 方法带表单参数并声明 application/x-www-form-urlencoded
+- **THEN** 未显式提供同名请求头时生成对应的单个 JSON 或表单 Content-Type
+- **AND** 方法 consumes 优先于类声明，未注解的传统表单对象保留既有表单推断
 
 ### Requirement: 默认 Markdown golden 契约
 
@@ -84,3 +94,16 @@ Spring 通用路由 SHALL 取首个显式 HTTP 方法，Feign SHALL 记录类级
 - **WHEN** Dubbo 方法含多个参数，且两个复杂对象的字段同名
 - **THEN** 分别在各参数名下保留对象字段，标量同样保留各自参数名
 - **AND** 单个复杂对象参数沿用字段平铺格式
+
+### Requirement: 业务标题与批量文档文件名分离
+
+整类生成时，模板变量 `$DocView.name` SHALL 展示解析出的原始业务标题，预览、复制及同一篇导出 Markdown 使用相同正文。仅用于去重的名称仍按照已有规则保留在 DocView.name 和导出文件名中。
+
+#### Scenario: 业务标题相同的两篇文档
+- **WHEN** 两个接口都以“用户信息”为标题，后者的文件名通过添加后缀去重
+- **THEN** 两者的 Markdown 正文标题均为“用户信息”，后者的导出文件名和内部名称仍有去重后缀
+- **AND** 原有上传定位字段、用户模板文本及其他变量不变
+
+#### Scenario: 原名与去重模式相似
+- **WHEN** 用户手写标题本身为 `User_abcde1`
+- **THEN** 标题逐字保留，不通过截断或正则表达式推测原名

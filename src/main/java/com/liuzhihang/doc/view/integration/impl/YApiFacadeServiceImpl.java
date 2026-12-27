@@ -5,6 +5,7 @@ import com.google.gson.GsonBuilder;
 import com.google.gson.JsonObject;
 import com.google.gson.reflect.TypeToken;
 import com.liuzhihang.doc.view.integration.YApiFacadeService;
+import com.liuzhihang.doc.view.integration.UploadRejectedException;
 import com.liuzhihang.doc.view.integration.dto.YApiCat;
 import com.liuzhihang.doc.view.integration.dto.YapiSave;
 import com.liuzhihang.doc.view.utils.HttpUtils;
@@ -58,8 +59,11 @@ public class YApiFacadeServiceImpl implements YApiFacadeService {
         try {
             JsonObject response = gson.fromJson(body, JsonObject.class);
             if (response != null && response.has("errcode")
-                    && response.get("errcode").isJsonPrimitive()
-                    && "0".equals(response.get("errcode").getAsString())) return response;
+                    && response.get("errcode").isJsonPrimitive()) {
+                String code = response.get("errcode").getAsString();
+                if ("0".equals(code)) return response;
+                if (code.matches("-?[1-9][0-9]*")) throw new UploadRejectedException();
+            }
         } catch (RuntimeException exception) {
             // Failure bodies and malformed JSON may echo authentication or document data.
         }

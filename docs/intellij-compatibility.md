@@ -1,5 +1,9 @@
 # IntelliJ 兼容性
 
+## 1.7.4 兼容范围
+
+1.7.4 沿用 IntelliJ IDEA Ultimate `IU-263.7307.200` 和 Java 25（classfile major 69）。安装、更新、停用或卸载后需重启 IDE。更高 build 尚未验证。具体范围见 [1.7.4 发布验收](release-1.7.4.md)。
+
 ## 1.7.3 兼容范围
 
 1.7.3 的最低 IDEA 为 IntelliJ IDEA Ultimate `IU-263.7307.200`，使用 Java 25（classfile major 69）。安装、更新、停用或卸载后需重启 IDE。

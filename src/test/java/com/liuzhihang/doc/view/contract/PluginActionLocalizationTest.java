@@ -28,6 +28,12 @@ public final class PluginActionLocalizationTest extends LightPlatformTestCase {
         assertPresentation(actionManager, "liuzhihang.doc.tool.window.catalog.action.upload.yuque",
                 "action.liuzhihang.doc.tool.window.catalog.action.upload.yuque.text",
                 "action.liuzhihang.doc.tool.window.catalog.action.upload.yuque.description");
+        assertPresentation(actionManager, "liuzhihang.doc.tool.window.toolbar.action.export",
+                "action.liuzhihang.doc.tool.window.toolbar.action.export.text",
+                "action.liuzhihang.doc.tool.window.toolbar.action.export.description");
+        assertPresentation(actionManager, "liuzhihang.doc.tool.window.toolbar.action.upload",
+                "action.liuzhihang.doc.tool.window.toolbar.action.upload.text",
+                "action.liuzhihang.doc.tool.window.toolbar.action.upload.description");
         assertPresentation(actionManager, "liuzhihang.doc.tool.window.toolbar.action.setting",
                 "action.liuzhihang.doc.tool.window.toolbar.action.setting.text",
                 "action.liuzhihang.doc.tool.window.toolbar.action.setting.description");

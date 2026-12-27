@@ -59,8 +59,20 @@ public final class HttpUtils {
         return execute(request, headers);
     }
 
+    public static final class CancelledBeforeDispatch extends ProcessCanceledException {
+        private CancelledBeforeDispatch() { }
+    }
+
+    private static void checkBeforeDispatch() {
+        try {
+            ProgressManager.checkCanceled();
+        } catch (ProcessCanceledException cancelled) {
+            throw new CancelledBeforeDispatch();
+        }
+    }
+
     private static URI uri(String url, List<NameValuePair> parameters) throws Exception {
-        ProgressManager.checkCanceled();
+        checkBeforeDispatch();
         try {
             URIBuilder builder = new URIBuilder(url);
             if (parameters != null && !parameters.isEmpty()) builder.setParameters(parameters);
@@ -76,13 +88,14 @@ public final class HttpUtils {
     }
 
     private static String execute(HttpRequestBase request, List<Header> headers) throws Exception {
-        ProgressManager.checkCanceled();
+        checkBeforeDispatch();
         try (var client = HttpClientBuilder.create()
                 .setDefaultRequestConfig(REQUEST_CONFIG)
                 .disableAutomaticRetries()
                 .disableRedirectHandling()
                 .build()) {
             if (headers != null) headers.forEach(request::addHeader);
+            checkBeforeDispatch();
             try (var response = client.execute(request)) {
                 ProgressManager.checkCanceled();
                 int code = response.getStatusLine().getStatusCode();

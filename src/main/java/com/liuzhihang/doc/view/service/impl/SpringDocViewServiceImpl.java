@@ -1,5 +1,6 @@
 package com.liuzhihang.doc.view.service.impl;
 
+import com.intellij.openapi.module.ModuleUtilCore;
 import com.intellij.openapi.progress.ProgressManager;
 import com.intellij.psi.PsiClass;
 import com.intellij.psi.PsiMethod;
@@ -80,7 +81,7 @@ public class SpringDocViewServiceImpl implements DocViewService {
             docView.setContentType(contentType);
 
             // 请求中的 form 参数, url 后面拼接的 kv
-            docView.setReqParamList(SpringPsiUtils.buildFormParam(psiMethod));
+            docView.setReqParamList(SpringPsiUtils.buildFormParam(psiMethod, docView.getMethod(), contentType));
             docView.setReqFormExample(SpringPsiUtils.reqParamKV(docView.getReqParamList()));
 
             if (contentType == ContentTypeEnum.JSON) {
@@ -96,7 +97,7 @@ public class SpringDocViewServiceImpl implements DocViewService {
             docView.setContentType(ContentTypeEnum.FORM);
         }
 
-        docView.setHeaderList(SpringPsiUtils.buildHeader(psiMethod));
+        docView.setHeaderList(SpringPsiUtils.buildHeader(psiMethod, docView.getContentType(), docView.getMethod()));
 
         PsiType returnType = psiMethod.getReturnType();
         if (returnType != null && returnType.isValid() && !PsiTypes.voidType().equals(returnType)) {
@@ -110,7 +111,7 @@ public class SpringDocViewServiceImpl implements DocViewService {
     private Body cachedBody(@NotNull PsiClass psiClass, @NotNull String role, @NotNull PsiType type,
                             @NotNull Supplier<Body> bodySupplier) {
         DtoSchemaCacheService cacheService = DtoSchemaCacheService.getInstance(psiClass.getProject());
-        DtoSchemaCacheService.DtoSchemaCacheKey key = cacheService.key(role, type.getCanonicalText());
+        var key = cacheService.key(ModuleUtilCore.findModuleForPsiElement(psiClass), role, type.getCanonicalText());
         Body cachedBody = cacheService.getBody(key);
         if (cachedBody != null) {
             return cachedBody;

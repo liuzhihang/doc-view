@@ -3,7 +3,9 @@ package com.liuzhihang.doc.view.utils;
 import com.intellij.codeInsight.AnnotationUtil;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.command.WriteCommandAction;
+import com.intellij.openapi.project.DumbService;
 import com.intellij.openapi.project.Project;
+import com.intellij.openapi.roots.ProjectFileIndex;
 import com.intellij.openapi.util.Computable;
 import com.intellij.openapi.util.text.StringUtil;
 import com.intellij.psi.*;
@@ -11,6 +13,7 @@ import com.intellij.psi.javadoc.PsiDocComment;
 import com.intellij.psi.javadoc.PsiDocTag;
 import com.intellij.psi.util.InheritanceUtil;
 import com.intellij.psi.util.PsiTreeUtil;
+import com.intellij.util.IncorrectOperationException;
 import com.liuzhihang.doc.view.DocViewBundle;
 import com.liuzhihang.doc.view.config.Settings;
 import com.liuzhihang.doc.view.constant.JsonPropertyConstant;
@@ -18,7 +21,6 @@ import com.liuzhihang.doc.view.constant.SpringConstant;
 import com.liuzhihang.doc.view.constant.SwaggerConstant;
 import com.liuzhihang.doc.view.dto.DocViewParamData;
 import com.liuzhihang.doc.view.exception.DocViewException;
-import com.liuzhihang.doc.view.service.impl.WriterService;
 import org.apache.commons.lang3.StringUtils;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -393,7 +395,8 @@ public class DocViewUtils {
             PsiAnnotation apiModelPropertyAnnotation = field.getAnnotation(SwaggerConstant.API_MODEL_PROPERTY);
             if (apiModelPropertyAnnotation != null) {
                 PsiAnnotationMemberValue value = apiModelPropertyAnnotation.findAttributeValue("required");
-                if (value != null && StringUtils.isNotBlank(value.getText()) && value.getText().contains("true")) {
+                if (value != null && Boolean.TRUE.equals(JavaPsiFacade.getInstance(field.getProject())
+                        .getConstantEvaluationHelper().computeConstantExpression(value))) {
                     return true;
                 }
             }
@@ -498,10 +501,9 @@ public class DocViewUtils {
             // swagger @ApiModelProperty
             PsiAnnotation apiModelPropertyAnnotation = psiField.getAnnotation(SwaggerConstant.API_MODEL_PROPERTY);
             if (apiModelPropertyAnnotation != null) {
-                PsiAnnotationMemberValue value = apiModelPropertyAnnotation.findAttributeValue("value");
-                if (value != null && StringUtils.isNotBlank(value.getText())) {
-                    return value.getText().replace("\"", "");
-                }
+                String description = evaluateStringConstant(psiField.getProject(),
+                        apiModelPropertyAnnotation.findAttributeValue("value"));
+                if (description != null) return description;
             }
 
             PsiField documentationField = DependencySourceComments.documentationField(psiField);
@@ -519,94 +521,141 @@ public class DocViewUtils {
         });
     }
 
-    /**
-     * 变动的字段生成注释
-     */
-    public static void writeComment(Project project, @NotNull Map<PsiElement, DocViewParamData> modifyBodyMap) {
+    /** Shared by the editor's background row preparation and the final write preflight. */
+    public static boolean isWritableField(@Nullable PsiField field) {
+        if (field == null || !field.isValid() || !field.isPhysical() || field instanceof PsiCompiledElement || !field.isWritable()
+                || field.getProject().isDisposed() || !(field.getContainingFile() instanceof PsiJavaFile file)) {
+            return false;
+        }
+        // In "String a, b;" both fields use the first field's modifier list and annotations.
+        PsiModifierList modifiers = field.getModifierList();
+        if (modifiers == null || modifiers.getParent() != field) return false;
+        PsiField next = PsiTreeUtil.getNextSiblingOfType(field, PsiField.class);
+        if (next != null && next.getModifierList() == modifiers) return false;
+        var source = file.getVirtualFile();
+        return source != null && source.isValid() && source.isWritable()
+                && ProjectFileIndex.getInstance(field.getProject()).isInContent(source);
+    }
 
-        // A missing requiredMode member is an expected dependency error. Validate every Schema field first so
-        // this known rejection cannot occur after earlier fields in the same form have already been written.
-        for (PsiElement element : modifyBodyMap.keySet()) {
-            PsiField psiField = (PsiField) element;
-            PsiAnnotation schemaAnnotation = psiField.getAnnotation(SwaggerConstant.SCHEMA);
-            if (schemaAnnotation != null) {
-                validateSchemaRequiredMode(schemaAnnotation);
+    public static void writeComment(Project project, @NotNull Map<PsiElement, DocViewParamData> modifyBodyMap) {
+        if (modifyBodyMap.isEmpty()) return;
+        if (project.isDisposed()) throw new DocViewException(DocViewBundle.message("param.write.invalid.target"));
+        if (DumbService.isDumb(project)) throw new DocViewException(DocViewBundle.message("param.write.indexing"));
+
+        // Prepare all replacements before modifying any file, including mixed batches.
+        List<Runnable> writes = new ArrayList<>();
+        for (var entry : modifyBodyMap.entrySet()) {
+            if (!(entry.getKey() instanceof PsiField field) || !isWritableField(field)
+                    || field.getProject() != project) {
+                throw new DocViewException(DocViewBundle.message("param.write.invalid.target"));
+            }
+            DocViewParamData data = entry.getValue();
+            PsiAnnotation schema = field.getAnnotation(SwaggerConstant.SCHEMA);
+            PsiAnnotation swagger = field.getAnnotation(SwaggerConstant.API_MODEL_PROPERTY);
+            if (schema != null) {
+                writes.add(prepareSchemaWrite(project, field, schema, data));
+            } else if (swagger != null) {
+                writes.add(prepareSwaggerWrite(project, field, swagger, data));
+            } else {
+                writes.add(prepareCommentWrite(project, field, data));
             }
         }
-
-        if (modifyBodyMap.isEmpty()) {
-            return;
-        }
-
         WriteCommandAction.writeCommandAction(project)
                 .withName(DocViewBundle.message("action.apply.source"))
-                .run(() -> writeCommentFields(project, modifyBodyMap));
+                .run(() -> writes.forEach(Runnable::run));
     }
 
-    private static void writeCommentFields(Project project,
-                                           @NotNull Map<PsiElement, DocViewParamData> modifyBodyMap) {
-        for (PsiElement element : modifyBodyMap.keySet()) {
-            DocViewParamData data = modifyBodyMap.get(element);
-            String docComment;
-
-            PsiField psiField = (PsiField) element;
-
-            // swagger v3 @Schema 直接修改属性
-            PsiAnnotation schemaAnnotation = psiField.getAnnotation(SwaggerConstant.SCHEMA);
-            if (schemaAnnotation != null) {
-                writeSchemaRequiredMode(project, psiField, schemaAnnotation, data);
-                continue;
-            }
-            // swagger @ApiModelProperty 直接修改属性
-            PsiAnnotation apiModelPropertyAnnotation = psiField.getAnnotation(SwaggerConstant.API_MODEL_PROPERTY);
-            if (apiModelPropertyAnnotation != null) {
-
-                String annotationText = "";
-
-                if (StringUtils.isNotBlank(data.getDesc()) && data.getRequired()) {
-                    annotationText = "@ApiModelProperty(value = \"" + data.getDesc() + "\", required = true)";
-                } else if (StringUtils.isNotBlank(data.getDesc()) && !data.getRequired()) {
-                    annotationText = "@ApiModelProperty(\"" + data.getDesc() + "\")";
-                } else if (StringUtils.isBlank(data.getDesc()) && data.getRequired()) {
-                    annotationText = "@ApiModelProperty(required = true)";
-                }
-
-                if (StringUtils.isNotBlank(annotationText)) {
-                    final PsiElementFactory elementFactory = JavaPsiFacade.getElementFactory(project);
-                    PsiAnnotation newAnnotation = elementFactory.createAnnotationFromText(annotationText, psiField);
-                    // 调用生成逻辑
-                    WriteCommandAction.runWriteCommandAction(project, () -> {
-                        apiModelPropertyAnnotation.replace(newAnnotation);
-                    });
-
-                }
-                return;
-            }
-
-            // 不修改原有注解
-            if (!DocViewUtils.isRequired(psiField) && data.getRequired()) {
-                docComment = "/** " + data.getDesc() + "\n" + "* @" + Settings.getInstance(project).getRequired() + " */";
-            } else {
-                docComment = "/** " + data.getDesc() + " */";
-            }
-
-            PsiComment comment = PsiTreeUtil.findChildOfType(psiField, PsiComment.class);
-
-            if (comment != null && !(comment instanceof PsiDocComment)) {
-                WriteCommandAction.runWriteCommandAction(project, comment::delete);
-            }
-
-            PsiElementFactory factory = PsiElementFactory.getInstance(project);
-            PsiDocComment psiDocComment = factory.createDocCommentFromText(docComment);
-            ApplicationManager.getApplication().getService(WriterService.class).write(project, element, psiDocComment);
-
+    private static boolean requiredChange(PsiField field, boolean required, boolean swagger) {
+        if (required == isRequired(field)) return false;
+        Settings settings = Settings.getInstance(field.getProject());
+        // Plain fields can change their tag. Swagger edits only change the annotation.
+        PsiDocComment comment = field.getDocComment();
+        boolean conflict = required
+                ? !swagger && !settings.getRequiredUseCommentTag()
+                : AnnotationUtil.isAnnotated(field, settings.getRequiredFieldAnnotation(), 0)
+                || (swagger && settings.getRequiredUseCommentTag() && comment != null
+                    && comment.findTagByName(settings.getRequired()) != null);
+        if (conflict) {
+            throw new DocViewException(DocViewBundle.message("param.write.required.conflict", field.getName()));
         }
+        return true;
     }
 
-    private static void writeSchemaRequiredMode(Project project, PsiField field,
-                                                PsiAnnotation schemaAnnotation, DocViewParamData data) {
-        validateSchemaRequiredMode(schemaAnnotation);
+    private static Runnable prepareSwaggerWrite(Project project, PsiField field, PsiAnnotation annotation,
+                                                DocViewParamData data) {
+        PsiClass type = annotation.resolveAnnotationType();
+        if (type == null || type.findMethodsByName("value", false).length == 0
+                || type.findMethodsByName("required", false).length == 0
+                || PsiTreeUtil.hasErrorElements(annotation)) {
+            throw new DocViewException(DocViewBundle.message("param.write.invalid.annotation"));
+        }
+        String description = StringUtils.defaultString(data.getDesc());
+        boolean required = Boolean.TRUE.equals(data.getRequired());
+        PsiElementFactory factory = PsiElementFactory.getInstance(project);
+        PsiExpression value = description.equals(fieldDesc(field)) ? null
+                : factory.createExpressionFromText("\"" + StringUtil.escapeStringCharacters(description) + "\"", field);
+        PsiExpression flag = requiredChange(field, required, true)
+                ? factory.createExpressionFromText(Boolean.toString(required), field) : null;
+        return () -> {
+            if (value != null) annotation.setDeclaredAttributeValue("value", value);
+            if (flag != null) annotation.setDeclaredAttributeValue("required", flag);
+        };
+    }
 
+    private static Runnable prepareCommentWrite(Project project, PsiField field, DocViewParamData data) {
+        PsiDocComment original = field.getDocComment();
+        String description = StringUtils.defaultString(data.getDesc());
+        boolean required = Boolean.TRUE.equals(data.getRequired());
+        String tagName = Settings.getInstance(project).getRequired();
+        boolean changeRequired = requiredChange(field, required, false);
+        boolean changeDescription = !description.equals(fieldDesc(field));
+        PsiElementFactory factory = PsiElementFactory.getInstance(project);
+        boolean addTag = changeRequired && required && (original == null || original.findTagByName(tagName) == null);
+        if (addTag && !tagName.matches("[\\p{javaJavaIdentifierStart}][\\p{javaJavaIdentifierPart}.-]*")) {
+            throw new DocViewException(DocViewBundle.message("param.write.unsafe.comment"));
+        }
+        if (original != null && !changeDescription) {
+            // Keep inline links, spacing and the source description untouched when toggling the tag.
+            PsiDocTag newTag = addTag ? factory.createDocTagFromText("@" + tagName) : null;
+            return () -> {
+                if (newTag != null) original.add(newTag);
+                if (changeRequired && !required) {
+                    for (PsiDocTag tag : original.findTagsByName(tagName)) tag.delete();
+                }
+            };
+        }
+
+        if (description.contains("*/") || description.matches("(?s).*\\\\u+[0-9a-fA-F]{4}.*")
+                || description.lines().anyMatch(line -> line.matches("\\s*\\**\\s*@.*"))) {
+            throw new DocViewException(DocViewBundle.message("param.write.unsafe.comment"));
+        }
+        boolean markdown = original != null && original.isMarkdownComment();
+        String continuation = markdown ? "\n/// " : "\n * ";
+        StringBuilder text = new StringBuilder(markdown ? "/// " : "/** ")
+                .append(StringUtil.convertLineSeparators(description).replace("\n", continuation));
+        if (original != null) {
+            for (PsiDocTag tag : original.getTags()) {
+                if (changeRequired && !required && tagName.equals(tag.getName())) continue;
+                text.append(continuation).append(tag.getText().stripTrailing());
+            }
+        }
+        if (addTag) text.append(continuation).append('@').append(tagName);
+        if (!markdown) text.append(text.indexOf("\n") < 0 ? " */" : "\n */");
+        PsiDocComment replacement;
+        try {
+            replacement = factory.createDocCommentFromText(text.toString(), field);
+        } catch (IncorrectOperationException invalid) {
+            throw new DocViewException(DocViewBundle.message("param.write.unsafe.comment"));
+        }
+        return () -> {
+            if (original == null) field.addBefore(replacement, field.getFirstChild());
+            else original.replace(replacement);
+        };
+    }
+
+    private static Runnable prepareSchemaWrite(Project project, PsiField field,
+                                               PsiAnnotation schemaAnnotation, DocViewParamData data) {
+        validateSchemaRequiredMode(schemaAnnotation);
         List<String> members = new ArrayList<>();
         boolean hasDescription = false;
         boolean hasRequiredMode = false;
@@ -647,12 +696,13 @@ public class DocViewUtils {
                 + (members.isEmpty() ? "" : "(" + String.join(", ", members) + ")");
         PsiAnnotation replacement = JavaPsiFacade.getElementFactory(project)
                 .createAnnotationFromText(annotationText, field);
-        WriteCommandAction.runWriteCommandAction(project, () -> {
-            schemaAnnotation.replace(replacement);
-        });
+        return () -> schemaAnnotation.replace(replacement);
     }
 
     private static void validateSchemaRequiredMode(PsiAnnotation schemaAnnotation) {
+        if (PsiTreeUtil.hasErrorElements(schemaAnnotation)) {
+            throw new DocViewException(DocViewBundle.message("param.write.invalid.annotation"));
+        }
         PsiClass schemaClass = schemaAnnotation.resolveAnnotationType();
         if (schemaClass == null || schemaClass.findMethodsByName("requiredMode", false).length == 0) {
             throw new DocViewException(DocViewBundle.message("schema.required.mode.unsupported"));
