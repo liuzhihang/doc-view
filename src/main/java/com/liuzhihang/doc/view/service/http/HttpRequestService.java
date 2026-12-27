@@ -87,17 +87,11 @@ public final class HttpRequestService implements Disposable {
             notifyReason("http.request.unavailable.client");
             return;
         }
-        // Preserve method identity across a source-editor commit; never save documents to disk.
+        // The action may run outside a write-safe context. The background read waits for committed PSI.
         SmartPsiElementPointer<PsiMethod> pointer = SmartPointerManager.createPointer(method);
-        var documents = PsiDocumentManager.getInstance(project);
-        Document document = documents.getDocument(method.getContainingFile());
-        if (document != null) documents.commitDocument(document);
-        PsiMethod selected = pointer.getElement();
-        if (selected == null || !selected.isValid() || !HttpRequestBuilder.isCandidate(selected)) {
-            notifyReason("http.request.error.invalid_source");
-            return;
-        }
-        Request request = new Request(pointer, document, selected.getContainingFile().getVirtualFile());
+        var sourceFile = method.getContainingFile();
+        Document document = PsiDocumentManager.getInstance(project).getDocument(sourceFile);
+        Request request = new Request(pointer, document, sourceFile.getVirtualFile());
         if (active.putIfAbsent(pointer, request) != null) {
             return;
         }
@@ -115,9 +109,12 @@ public final class HttpRequestService implements Disposable {
                 indicator.checkCanceled();
                 draft = ReadAction.nonBlocking(() -> {
                     indicator.checkCanceled();
-                    PsiMethod current = pointer.getElement();
-                    if (current == null || !current.isValid() || stale(request)) {
+                    if (stale(request)) {
                         throw new ProcessCanceledException();
+                    }
+                    PsiMethod current = pointer.getElement();
+                    if (!HttpRequestBuilder.isCandidate(current)) {
+                        throw new HttpRequestException(HttpRequestException.INVALID_SOURCE);
                     }
                     ProjectDocumentIdentity identity = identity(current);
                     HttpRequestSnapshot snapshot = builder.build(current);
