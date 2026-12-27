@@ -1,6 +1,6 @@
 # 验证记录
 
-2026-12-12，macOS arm64，IDEA IU 263.7307.200。完整构建结果与[同一候选的联合检查](../align-http-docs-and-upload-scope/verification.md)一致。
+2026-12-12，macOS arm64，IDEA IU 263.7307.200。完整构建结果与[同一候选的联合检查](../2026-12-27-align-http-docs-and-upload-scope/verification.md)一致。
 
 ## 预览与模板回归
 

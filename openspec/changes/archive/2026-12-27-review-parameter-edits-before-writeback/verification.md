@@ -74,4 +74,4 @@ git diff --check HEAD
 - 回读 JUnit XML，112 组 753 项，失败、错误、跳过均为 0。18 个可执行任务全部执行，配置中停用的 3 个 searchable options 任务跳过。
 - Plugin Verifier 1.411 的结论为 Compatible，16 处实验性 API 使用与 ddbd358 报告逐字节一致。仍有 Gradle 弃用提示。两份语言资源各有 660 个唯一消息键，键集合和占位符一致。
 - 开发包 SHA-256 为 `96f195c4af2571aebc4b841ccc9f5ca2089c1970f26f5d4dff7b426520fa450b`。包内 464 个类，未包含测试类、WriterService 或其注册，生产代码中无该服务引用。内含 JAR 的 SHA-256 为 `c63534c834640bcb8c665490eb492ad558ae9524deef2bac6ac78bc3fd4815ec`，与最后两次原生入口验证加载的 JAR 一致。
-- 隔离实例只验证 macOS、简体中文 Islands Light 和英语 Islands Dark 的上述场景。没有在 Windows 或 Linux 手工测试，未连接真实上传平台，未发布。不同候选的原生覆盖见[文档对比](../compare-project-docs-with-source/verification.md)与[批量回执](../retain-batch-upload-receipts/verification.md)。
+- 隔离实例只验证 macOS、简体中文 Islands Light 和英语 Islands Dark 的上述场景。没有在 Windows 或 Linux 手工测试，未连接真实上传平台，未发布。不同候选的原生覆盖见[文档对比](../2026-12-27-compare-project-docs-with-source/verification.md)与[批量回执](../2026-12-27-retain-batch-upload-receipts/verification.md)。

@@ -45,4 +45,4 @@
 
 ## 集成结果
 
-对比各候选 JAR，英文取消测试涉及的 21 个上传服务、传输和通知相关类与最终包一致。增加复制反馈的中文原生测试之后，上传结果窗口及其相关类没有进一步变化。最终全量中 UploadResultsDialogTest 的 3 项、UploadReceiptTest 的 6 项和 PlatformUploadCancellationTest 的 7 项全部通过。完整构建与平台范围见[三项变更的最终集成校验](../review-parameter-edits-before-writeback/verification.md#三项变更的最终集成校验)。
+对比各候选 JAR，英文取消测试涉及的 21 个上传服务、传输和通知相关类与最终包一致。增加复制反馈的中文原生测试之后，上传结果窗口及其相关类没有进一步变化。最终全量中 UploadResultsDialogTest 的 3 项、UploadReceiptTest 的 6 项和 PlatformUploadCancellationTest 的 7 项全部通过。完整构建与平台范围见[三项变更的最终集成校验](../2026-12-27-review-parameter-edits-before-writeback/verification.md#三项变更的最终集成校验)。

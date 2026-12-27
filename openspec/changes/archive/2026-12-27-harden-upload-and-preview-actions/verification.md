@@ -29,7 +29,7 @@
 
 中文 Islands Light 的 JAR `67a4ead2a045` 另测第三个本机批次。按“已上传、失败、待核对、未执行”显示 1、1、1、0，出现专属核对提示。确认重试 1 条后成功。三个独立批次的保存请求共 12 次，均只补发明确失败的那一条。使用本机 HTTP 替身，没有对外部服务做写入。
 
-原生交互分阶段进行。上文 JAR 标识均为 SHA-256 前 12 位。最后一次调整只涉及工具窗口状态合并和对应说明。对比 JAR `67a4ead2a045` 与 `02dbc0e45946`，变更限于 DocViewWindowPanel 及其三个内部类和 META-INF/plugin.xml，两份文案资源相同。修订后在两个独立配置中分别复验[中英文搜索与完整性提示](../act-on-project-search-results/verification.md)。[模板编辑与保存](../validate-template-drafts-in-settings/verification.md)、[单篇与批量导出](../protect-markdown-export-targets/verification.md)按各自记录的候选实测，未在每一份安装包上重复全部组合。两个测试实例均已退出，测试项目只含虚构代码。
+原生交互分阶段进行。上文 JAR 标识均为 SHA-256 前 12 位。最后一次调整只涉及工具窗口状态合并和对应说明。对比 JAR `67a4ead2a045` 与 `02dbc0e45946`，变更限于 DocViewWindowPanel 及其三个内部类和 META-INF/plugin.xml，两份文案资源相同。修订后在两个独立配置中分别复验[中英文搜索与完整性提示](../2026-12-27-act-on-project-search-results/verification.md)。[模板编辑与保存](../2026-12-27-validate-template-drafts-in-settings/verification.md)、[单篇与批量导出](../2026-12-27-protect-markdown-export-targets/verification.md)按各自记录的候选实测，未在每一份安装包上重复全部组合。两个测试实例均已退出，测试项目只含虚构代码。
 
 ## 2026-12-12 开发包
 

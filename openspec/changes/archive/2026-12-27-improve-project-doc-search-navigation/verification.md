@@ -1,6 +1,6 @@
 # 验证记录
 
-2026-12-12，macOS arm64，IDEA IU 263.7307.200。在本地 develop 的 `7561241` 上开发，与[模板输出选项](../clarify-template-output-options/verification.md)使用同一构建。以下各组定向测试有重叠，不相加。
+2026-12-12，macOS arm64，IDEA IU 263.7307.200。在本地 develop 的 `7561241` 上开发，与[模板输出选项](../2026-12-27-clarify-template-output-options/verification.md)使用同一构建。以下各组定向测试有重叠，不相加。
 
 ## 搜索与交互回归
 

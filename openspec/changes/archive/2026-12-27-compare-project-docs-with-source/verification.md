@@ -40,4 +40,4 @@
 
 ## 集成结果
 
-直接对比、分页与窄栏实测之后，最终 JAR 的类文件变化仅涉及参数弹窗。对比、定位、工具窗口、文档读写相关类逐字节相同。最终全量中 ProjectDocumentLibraryUiStateTest 的 41 项、ProjectSearchComparisonMenuTest 的 1 项与 ProjectSearchComparisonTest 的 4 项全部通过。完整构建与平台范围见[三项变更的最终集成校验](../review-parameter-edits-before-writeback/verification.md#三项变更的最终集成校验)。
+直接对比、分页与窄栏实测之后，最终 JAR 的类文件变化仅涉及参数弹窗。对比、定位、工具窗口、文档读写相关类逐字节相同。最终全量中 ProjectDocumentLibraryUiStateTest 的 41 项、ProjectSearchComparisonMenuTest 的 1 项与 ProjectSearchComparisonTest 的 4 项全部通过。完整构建与平台范围见[三项变更的最终集成校验](../2026-12-27-review-parameter-edits-before-writeback/verification.md#三项变更的最终集成校验)。

@@ -38,4 +38,4 @@ JAR `67a4ead2a045`，隔离中文浅色项目。类预览全部导出产生 `Cus
 
 ## 开发包集成结果
 
-`1.7.4-SNAPSHOT` 全量执行 689 项测试，零失败、错误或跳过。配置检查、构建和 IU 263.7307.200 的兼容性验证均完成。安装包哈希、实验性 API 使用、候选差异及未验范围见[本轮集成验证](../harden-upload-and-preview-actions/verification.md)。
+`1.7.4-SNAPSHOT` 全量执行 689 项测试，零失败、错误或跳过。配置检查、构建和 IU 263.7307.200 的兼容性验证均完成。安装包哈希、实验性 API 使用、候选差异及未验范围见[本轮集成验证](../2026-12-27-harden-upload-and-preview-actions/verification.md)。

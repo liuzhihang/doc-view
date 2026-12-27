@@ -1,6 +1,6 @@
 # 验证记录
 
-2026-12-12，macOS arm64，IDEA IU 263.7307.200。两项改动的全量构建、测试 XML 和 Verifier 结果见[联合验证](../improve-project-doc-search-navigation/verification.md#联合验证)。
+2026-12-12，macOS arm64，IDEA IU 263.7307.200。两项改动的全量构建、测试 XML 和 Verifier 结果见[联合验证](../2026-12-27-improve-project-doc-search-navigation/verification.md#联合验证)。
 
 ## 自动化回归
 

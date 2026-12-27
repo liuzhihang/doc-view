@@ -2,25 +2,25 @@
 
 ## 当前状态
 
-当前开发版本为 `1.7.4-SNAPSHOT`。本轮围绕修改源码后的预览、再次核对和输出文件保护展开，进展见[更新日志](../CHANGELOG.md#unreleased)和各项 OpenSpec 验证记录。
+1.7.4 支持刷新预览、核对接口变更和保护未保存的输出文件。完整内容见[更新日志](../CHANGELOG.md#174---2026-12-27)和各项 OpenSpec 验证记录。
 
-- [刷新预览](../openspec/changes/refresh-pinned-api-preview/verification.md)在原窗口读取最新源码，按完整方法签名恢复选择。
-- [继续核对接口变更](../openspec/changes/resume-project-change-review/verification.md)保留重新检查时的筛选和阅读位置，支持定位冲突文件。
-- [保护输出草稿](../openspec/changes/protect-unsaved-document-outputs/verification.md)覆盖单篇、批量导出和项目文档更新。
-- [查看跳过项](../openspec/changes/explain-project-document-skips/verification.md)从审阅窗口和生成通知查看本次扫描的原因与位置。
+- [刷新预览](../openspec/changes/archive/2026-12-27-refresh-pinned-api-preview/verification.md)在原窗口读取最新源码，按完整方法签名恢复选择。
+- [继续核对接口变更](../openspec/changes/archive/2026-12-27-resume-project-change-review/verification.md)保留重新检查时的筛选和阅读位置，支持定位冲突文件。
+- [保护输出草稿](../openspec/changes/archive/2026-12-27-protect-unsaved-document-outputs/verification.md)覆盖单篇、批量导出和项目文档更新。
+- [查看跳过项](../openspec/changes/archive/2026-12-27-explain-project-document-skips/verification.md)从审阅窗口和生成通知查看本次扫描的原因与位置。
 
 同一版本已包含以下改动。
 
-- [接口变更清单](../openspec/changes/review-project-document-changes/verification.md)在首次生成或更新前按身份对照整个项目，支持核对 Markdown 和结构化字段。更新前会再次检查项目和文档是否变化。
-- [参数编辑器](../openspec/changes/review-parameter-edits-before-writeback/verification.md)按字段定位和还原修改，写回前核对源码、注解和必填规则。
-- [文档对比](../openspec/changes/compare-project-docs-with-source/verification.md)从搜索结果查看已生成文档与当前源码的只读差异，保留未保存的编辑。
-- [批量上传回执](../openspec/changes/retain-batch-upload-receipts/verification.md)保留取消时的进度，支持重新查看、筛选和复制异常序号与状态。
-- [项目文档搜索](../openspec/changes/act-on-project-search-results/verification.md)支持定位源码、复制、按模块筛选、更新文档和生成 HTTP 草稿。
-- [接口预览与上传](../openspec/changes/harden-upload-and-preview-actions/verification.md)保留取消后的阅读位置，修正 YApi 参数和 Dubbo 目标，区分已成功、明确失败、待核对及未执行项。
-- [普通 Markdown 导出](../openspec/changes/protect-markdown-export-targets/verification.md)区分同名文件，覆盖前展示清单，完成后可逐项核对。
-- [模板设置](../openspec/changes/validate-template-drafts-in-settings/verification.md)在保存前检查两份草稿，支持定位和按范围恢复。
+- [接口变更清单](../openspec/changes/archive/2026-12-27-review-project-document-changes/verification.md)在首次生成或更新前按身份对照整个项目，支持核对 Markdown 和结构化字段。更新前会再次检查项目和文档是否变化。
+- [参数编辑器](../openspec/changes/archive/2026-12-27-review-parameter-edits-before-writeback/verification.md)按字段定位和还原修改，写回前核对源码、注解和必填规则。
+- [文档对比](../openspec/changes/archive/2026-12-27-compare-project-docs-with-source/verification.md)从搜索结果查看已生成文档与当前源码的只读差异，保留未保存的编辑。
+- [批量上传回执](../openspec/changes/archive/2026-12-27-retain-batch-upload-receipts/verification.md)保留取消时的进度，支持重新查看、筛选和复制异常序号与状态。
+- [项目文档搜索](../openspec/changes/archive/2026-12-27-act-on-project-search-results/verification.md)支持定位源码、复制、按模块筛选、更新文档和生成 HTTP 草稿。
+- [接口预览与上传](../openspec/changes/archive/2026-12-27-harden-upload-and-preview-actions/verification.md)保留取消后的阅读位置，修正 YApi 参数和 Dubbo 目标，区分已成功、明确失败、待核对及未执行项。
+- [普通 Markdown 导出](../openspec/changes/archive/2026-12-27-protect-markdown-export-targets/verification.md)区分同名文件，覆盖前展示清单，完成后可逐项核对。
+- [模板设置](../openspec/changes/archive/2026-12-27-validate-template-drafts-in-settings/verification.md)在保存前检查两份草稿，支持定位和按范围恢复。
 
-上一正式版的最低平台、自动化与原生覆盖范围见 [1.7.3 发布验收](release-1.7.3.md)。开发包的验证单独记录。插件安装或更新后仍需重启 IDEA。
+最低平台、自动化与原生覆盖范围见 [1.7.4 发布验收](release-1.7.4.md)。上一版见 [1.7.3 发布验收](release-1.7.3.md)。插件安装或更新后仍需重启 IDEA。
 
 ## 推进顺序与阻塞项
 
