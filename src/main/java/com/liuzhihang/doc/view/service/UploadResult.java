@@ -21,8 +21,14 @@ public record UploadResult(Status status, String link) {
         return new UploadResult(Status.SKIPPED, null);
     }
 
+    // The caller can distinguish an interrupted read from a possible remote write.
+    static final class CancelledBeforeWrite extends ProcessCanceledException {}
+
     public static UploadResult failure(Exception error, boolean writeStarted) {
-        if (error instanceof ProcessCanceledException canceled) throw canceled;
+        if (error instanceof ProcessCanceledException canceled) {
+            if (writeStarted && !(error instanceof HttpUtils.CancelledBeforeDispatch)) throw canceled;
+            throw new CancelledBeforeWrite();
+        }
         boolean rejected = error instanceof UploadRejectedException
                 || error instanceof HttpUtils.HttpStatusException http && switch (http.getStatusCode()) {
                     case 400, 401, 403, 404, 405, 413, 415, 422, 429 -> true;

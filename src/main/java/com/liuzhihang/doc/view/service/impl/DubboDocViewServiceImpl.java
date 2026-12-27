@@ -118,7 +118,7 @@ public class DubboDocViewServiceImpl implements DocViewService {
     private Body cachedBody(@NotNull PsiClass psiClass, @NotNull String role, @NotNull String typeIdentity,
                             @NotNull Supplier<Body> bodySupplier) {
         DtoSchemaCacheService cacheService = DtoSchemaCacheService.getInstance(psiClass.getProject());
-        DtoSchemaCacheService.DtoSchemaCacheKey key = cacheService.key(role, typeIdentity);
+        var key = cacheService.key(ModuleUtilCore.findModuleForPsiElement(psiClass), role, typeIdentity);
         Body cachedBody = cacheService.getBody(key);
         if (cachedBody != null) {
             return cachedBody;

@@ -78,7 +78,7 @@ public final class DocViewUploadServiceTest extends LightJavaCodeInsightFixtureT
         assertTrue(service.checkRanInBackground.get());
     }
 
-    public void testBatchCancellationStopsRemainingItemsWithoutNotification() throws Exception {
+    public void testBatchCancellationStopsRemainingItemsWithOneReceipt() throws Exception {
         AtomicInteger notifications = trackNotifications();
         AtomicInteger uploads = new AtomicInteger();
         CountDownLatch first = new CountDownLatch(1);
@@ -102,7 +102,7 @@ public final class DocViewUploadServiceTest extends LightJavaCodeInsightFixtureT
         PlatformTestUtil.waitForAllBackgroundActivityToCalmDown();
         EdtTestUtil.runInEdtAndWait(PlatformTestUtil::dispatchAllInvocationEventsInIdeEventQueue);
         assertEquals(1, uploads.get());
-        assertEquals(0, notifications.get());
+        assertEquals(1, notifications.get());
     }
 
     public void testPlatformServicesPropagateCancellationWithoutErrorNotification() throws Exception {

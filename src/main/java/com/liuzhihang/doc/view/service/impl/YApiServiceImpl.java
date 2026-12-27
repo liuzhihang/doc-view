@@ -81,6 +81,7 @@ public final class YApiServiceImpl implements DocViewUploadService {
         }
         boolean credentialConfigured = IntegrationCredentialService.getInstance(project)
                 .readStatus(IntegrationCredentialService.Provider.YAPI).apiTokenConfigured();
+        ProgressManager.checkCanceled();
         if (!credentialConfigured) {
             showConfiguration(project);
             return false;
@@ -89,7 +90,9 @@ public final class YApiServiceImpl implements DocViewUploadService {
     }
 
     private static void showConfiguration(Project project) {
+        var indicator = ProgressManager.getInstance().getProgressIndicator();
         DocViewBackgroundTasks.invokeLater(project, () -> {
+            if (indicator != null && indicator.isCanceled()) return;
             DocViewNotification.notifyError(project, DocViewBundle.message("notify.yapi.info.settings"));
             ShowSettingsUtil.getInstance().showSettingsDialog(project, YApiSettingsConfigurable.class);
         });
@@ -98,6 +101,7 @@ public final class YApiServiceImpl implements DocViewUploadService {
     @Override
     public UploadResult doUpload(@NotNull Project project, @NotNull DocView docView, @NotNull UploadTarget target) {
         boolean writeStarted = false;
+        boolean categoryCreated = false;
         try {
             ProgressManager.checkCanceled();
             if (project.isDisposed()) throw new ProcessCanceledException();
@@ -123,6 +127,7 @@ public final class YApiServiceImpl implements DocViewUploadService {
                 if (!target.current(project)) return UploadResult.skipped();
                 writeStarted = true;
                 cat = facadeService.addCat(cat);
+                categoryCreated = true;
             }
             save.setCatId(cat.getId());
             if (!target.current(project)) return UploadResult.skipped();
@@ -131,10 +136,11 @@ public final class YApiServiceImpl implements DocViewUploadService {
 
             String yapiInterfaceUrl = target.url() + "/project/" + target.projectId() + "/interface/api/cat_" + cat.getId();
 
-            ProgressManager.checkCanceled();
             if (project.isDisposed()) throw new ProcessCanceledException();
             return UploadResult.success(yapiInterfaceUrl);
         } catch (Exception error) {
+            // A cancelled save may still leave a newly created remote category.
+            if (categoryCreated && error instanceof ProcessCanceledException cancelled) throw cancelled;
             return UploadResult.failure(error, writeStarted);
         }
     }

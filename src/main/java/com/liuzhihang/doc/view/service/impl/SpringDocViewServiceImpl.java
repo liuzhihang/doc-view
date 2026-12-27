@@ -1,5 +1,6 @@
 package com.liuzhihang.doc.view.service.impl;
 
+import com.intellij.openapi.module.ModuleUtilCore;
 import com.intellij.openapi.progress.ProgressManager;
 import com.intellij.psi.PsiClass;
 import com.intellij.psi.PsiMethod;
@@ -110,7 +111,7 @@ public class SpringDocViewServiceImpl implements DocViewService {
     private Body cachedBody(@NotNull PsiClass psiClass, @NotNull String role, @NotNull PsiType type,
                             @NotNull Supplier<Body> bodySupplier) {
         DtoSchemaCacheService cacheService = DtoSchemaCacheService.getInstance(psiClass.getProject());
-        DtoSchemaCacheService.DtoSchemaCacheKey key = cacheService.key(role, type.getCanonicalText());
+        var key = cacheService.key(ModuleUtilCore.findModuleForPsiElement(psiClass), role, type.getCanonicalText());
         Body cachedBody = cacheService.getBody(key);
         if (cachedBody != null) {
             return cachedBody;

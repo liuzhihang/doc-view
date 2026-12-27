@@ -110,13 +110,19 @@ public class ExportUtils {
                 });
                 return confirmed.get();
             });
+            if (project.isDisposed()) return;
+            try {
+                UnsavedDocumentOutputs.refreshWritten(directory, result.names().subList(0, result.written()));
+            } catch (ProcessCanceledException ignored) {
+                // A late cancellation does not undo completed file replacements.
+            }
             DocViewBackgroundTasks.invokeLater(project, () -> report(project, directory, result));
         }, throwable -> DocViewNotification.notifyError(project, DocViewBundle.message("notify.export.fail")));
     }
 
     private static void report(Project project, Path directory, BatchMarkdownExportWriter.Result result) {
         boolean failed = result.failureIndex() >= 0;
-        String title = DocViewBundle.message(failed ? "notify.export.fail"
+        String title = DocViewBundle.message(result.unsaved() ? "export.unsaved.title" : failed ? "notify.export.fail"
                 : result.cancelled() ? "export.cancelled" : "notify.export.success");
         String counts = DocViewBundle.message("export.counts", result.written(), failed ? 1 : 0, result.skipped());
         var notification = NotificationGroupManager.getInstance().getNotificationGroup("doc-view.NotificationGroup")

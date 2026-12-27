@@ -28,6 +28,7 @@ import com.liuzhihang.doc.view.service.document.ProjectDocumentData;
 import com.liuzhihang.doc.view.service.document.ProjectDocumentFormat;
 import com.liuzhihang.doc.view.service.document.ProjectDocumentIndexService;
 import com.liuzhihang.doc.view.service.document.ProjectDocumentProjection;
+import com.liuzhihang.doc.view.service.export.ProjectDocumentSkips.Reason;
 import com.liuzhihang.doc.view.service.DocViewService;
 import com.liuzhihang.doc.view.utils.DocViewUtils;
 import com.liuzhihang.doc.view.utils.DubboPsiUtils;
@@ -88,7 +89,7 @@ public final class ProjectDocumentSnapshotService {
         ProjectFileIndex projectFileIndex = ProjectFileIndex.getInstance(project);
         TreeMap<String, ProjectDocumentPage> pagesByIdentity = new TreeMap<>();
         Map<String, CapturedSource> capturedSources = new HashMap<>();
-        int skippedCount = 0;
+        var skipped = new ProjectDocumentSkips.Collector();
         boolean hasUnsavedDocuments = hasUnsavedProjectInputDocuments(
                 psiDocumentManager, fileDocumentManager, projectFileIndex);
 
@@ -106,10 +107,14 @@ public final class ProjectDocumentSnapshotService {
                 Path sourceFile = sourceFilePath(psiClass);
                 String sourcePath = sourceFile == null ? null : projectRelativeSourcePath(projectRoot, sourceFile);
                 if (qualifiedClassName == null || sourcePath == null) {
+                    Document local = sourcePath == null ? null : psiDocumentManager.getCachedDocument(psiClass.getContainingFile());
+                    if (local != null && !psiDocumentManager.isCommitted(local)) local = null;
                     for (PsiMethod psiMethod : psiClass.getMethods()) {
                         indicator.checkCanceled();
                         if (DocViewUtils.isDocViewMethod(psiMethod)) {
-                            skippedCount++;
+                            skipped.add(sourcePath == null ? Reason.SOURCE : Reason.CLASS_NAME,
+                                    module.getName(), qualifiedClassName == null ? psiClass.getName() : qualifiedClassName,
+                                    psiMethod.getName(), sourcePath, lineNumber(local, psiMethod));
                         }
                     }
                     continue;
@@ -134,13 +139,12 @@ public final class ProjectDocumentSnapshotService {
                     if (!psiDocumentManager.isCommitted(document)) {
                         throw new IllegalStateException("Source Document changed while the project snapshot was captured");
                     }
-                    capturedSource = new CapturedSource(document, capturedText,
+                    capturedSource = new CapturedSource(document,
                             ProjectDocumentFormat.sha256(capturedText.getBytes(StandardCharsets.UTF_8)));
                     capturedSources.put(sourcePath, capturedSource);
                 } else if (capturedSource.document() != document || !psiDocumentManager.isCommitted(document)) {
                     throw new IllegalStateException("Source Document changed while the project snapshot was captured");
                 }
-                String capturedText = capturedSource.text();
                 String capturedContentSha256 = capturedSource.sha256();
                 hasUnsavedDocuments |= isProjectInputFile(projectFileIndex, psiFile.getVirtualFile())
                         && fileDocumentManager.isDocumentUnsaved(document);
@@ -151,24 +155,24 @@ public final class ProjectDocumentSnapshotService {
                         continue;
                     }
                     ProjectDocumentIdentity identity;
+                    Integer line = lineNumber(document, psiMethod);
                     try {
                         List<String> parameterTypes = canonicalParameterTypes(psiMethod);
                         if (parameterTypes == null) {
-                            skippedCount++;
+                            skipped.add(Reason.PARAMETERS, module.getName(), qualifiedClassName,
+                                    psiMethod.getName(), sourcePath, line);
                             continue;
                         }
                         identity = ProjectDocumentIdentity.of(module.getName(), sourcePath, qualifiedClassName,
                                 psiMethod.getName(), parameterTypes);
                     } catch (IllegalArgumentException exception) {
-                        skippedCount++;
+                        skipped.add(Reason.IDENTITY, module.getName(), qualifiedClassName,
+                                psiMethod.getName(), sourcePath, line);
                         continue;
                     }
 
                     DocView docView = DocViewService.getInstance(project, psiClass)
                             .buildClassMethodDoc(psiClass, psiMethod);
-                    int methodOffset = psiMethod.getTextOffset();
-                    Integer line = methodOffset >= 0 && methodOffset <= capturedText.length()
-                            ? document.getLineNumber(methodOffset) + 1 : null;
                     ProjectDocumentData.SourceData source = new ProjectDocumentData.SourceData(
                             sourcePath, line, capturedContentSha256, "ide-document-text");
                     ProjectDocumentData.ApiData data = ProjectDocumentProjection.fromDocView(
@@ -183,8 +187,14 @@ public final class ProjectDocumentSnapshotService {
             }
         }
         ensureIndexesReady();
-        return new ProjectDocumentSnapshot(new ArrayList<>(pagesByIdentity.values()), skippedCount,
+        return new ProjectDocumentSnapshot(new ArrayList<>(pagesByIdentity.values()), skipped.result(),
                 producerVersion, generatorFingerprint, hasUnsavedDocuments);
+    }
+
+    private static @Nullable Integer lineNumber(@Nullable Document document, PsiMethod method) {
+        if (document == null) return null;
+        int offset = method.getTextOffset();
+        return offset >= 0 && offset <= document.getTextLength() ? document.getLineNumber(offset) + 1 : null;
     }
 
     static String generatorFingerprint(Settings settings, TemplateSettings templates) {
@@ -396,6 +406,6 @@ public final class ProjectDocumentSnapshotService {
     private record CandidateClass(PsiClass psiClass, String framework) {
     }
 
-    private record CapturedSource(Document document, String text, String sha256) {
+    private record CapturedSource(Document document, String sha256) {
     }
 }

@@ -91,25 +91,9 @@ public class CustomPsiCommentUtils {
      */
     @NotNull
     public static String tagDocComment(PsiDocComment docComment) {
-
-        return ApplicationManager.getApplication().runReadAction((Computable<String>) () -> {
-
-            StringBuilder sb = new StringBuilder();
-
-            if (docComment != null) {
-                for (PsiElement element : docComment.getChildren()) {
-
-                    if (!"PsiDocToken:DOC_COMMENT_DATA".equalsIgnoreCase(element.toString())) {
-                        continue;
-                    }
-                    // 原注释中的换行符移除，移除注释中的 html 标签：<p> </p>
-                    sb.append(element.getText().replaceAll("[* \\n]|<p>|</p>", ""));
-
-                }
-            }
-            return sb.toString();
-        });
-
+        var text = documentation(docComment);
+        String body = text.description().isEmpty() ? text.title() : text.title() + "\n" + text.description();
+        return body.replace("<p>", "").replace("</p>", "").strip();
     }
 
     /**
@@ -141,14 +125,17 @@ public class CustomPsiCommentUtils {
         return ApplicationManager.getApplication().runReadAction((Computable<JavadocText>) () -> {
             if (comment == null) return new JavadocText("", "");
             String text = comment.getText();
-            int end = text.length() - 2;
+            boolean markdown = comment.isMarkdownComment();
+            int end = markdown ? text.length() : text.length() - 2;
             PsiDocTag[] tags = comment.getTags();
             if (tags.length > 0) end = tags[0].getTextRange().getStartOffset() - comment.getTextRange().getStartOffset();
             String ordinary = text.substring(Math.min(3, end), end)
                     .replace("\r\n", "\n").replace('\r', '\n');
             List<String> lines = new java.util.ArrayList<>();
             for (String line : ordinary.split("\n", -1)) {
-                lines.add(line.replaceFirst("^\\s*\\* ?", "").strip());
+                // The opening delimiter is already gone. A leading '*' on that line is content.
+                if (!lines.isEmpty()) line = line.replaceFirst(markdown ? "^\\s*/// ?" : "^\\s*\\* ?", "");
+                lines.add(line.strip());
             }
             while (!lines.isEmpty() && lines.getFirst().isBlank()) lines.removeFirst();
             while (!lines.isEmpty() && lines.getLast().isBlank()) lines.removeLast();

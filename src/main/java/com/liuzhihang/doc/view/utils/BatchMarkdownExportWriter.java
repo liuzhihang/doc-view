@@ -31,7 +31,7 @@ final class BatchMarkdownExportWriter {
     private BatchMarkdownExportWriter() {
     }
 
-    record Result(List<String> names, int written, int failureIndex, boolean cancelled) {
+    record Result(List<String> names, int written, int failureIndex, boolean cancelled, boolean unsaved) {
         int skipped() {
             return names.size() - written - (failureIndex < 0 ? 0 : 1);
         }
@@ -44,7 +44,7 @@ final class BatchMarkdownExportWriter {
         List<String> names = files.stream().map(BatchMarkdownExportFile::fileName).toList();
         int written = 0;
         int current = 0;
-        try {
+        try (var drafts = new UnsavedDocumentOutputs()) {
             checkActive.run();
             Path directory = outputDirectory.toRealPath();
             var root = Files.readAttributes(directory, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
@@ -57,12 +57,20 @@ final class BatchMarkdownExportWriter {
                         || !unique.add(BatchMarkdownExportFile.key(name))) {
                     throw new IOException("Invalid or duplicate target");
                 }
-                Existing original = inspect(directory.resolve(name), checkActive);
+                Path target = directory.resolve(name);
+                if (drafts.contains(target)) return new Result(names, 0, current, false, true);
+                Existing original = inspect(target, checkActive);
                 if (original != null) existing.put(name, original);
                 current++;
             }
             if (!existing.isEmpty() && !confirm.test(List.copyOf(existing.keySet()))) {
-                return new Result(names, 0, -1, true);
+                return new Result(names, 0, -1, true, false);
+            }
+            for (current = 0; current < names.size(); current++) {
+                checkActive.run();
+                if (drafts.contains(directory.resolve(names.get(current)))) {
+                    return new Result(names, 0, current, false, true);
+                }
             }
 
             for (current = 0; current < files.size(); current++) {
@@ -73,16 +81,18 @@ final class BatchMarkdownExportWriter {
                         || !directory.equals(outputDirectory.toRealPath())) {
                     throw new IOException("Destination changed");
                 }
-                publish(directory, file, existing.get(file.fileName()), checkActive);
+                if (!publish(directory, file, existing.get(file.fileName()), checkActive, drafts)) {
+                    return new Result(names, written, current, false, true);
+                }
                 written++;
                 // A fully written and verified file belongs to the completed subset even on cancellation.
                 checkActive.run();
             }
-            return new Result(names, written, -1, false);
+            return new Result(names, written, -1, false, false);
         } catch (ProcessCanceledException cancelled) {
-            return new Result(names, written, -1, true);
+            return new Result(names, written, -1, true, false);
         } catch (IOException | SecurityException | UnsupportedOperationException failure) {
-            return new Result(names, written, current, false);
+            return new Result(names, written, current, false, false);
         }
     }
 
@@ -115,12 +125,13 @@ final class BatchMarkdownExportWriter {
         }
     }
 
-    private static void publish(Path directory, BatchMarkdownExportFile file, Existing approved,
-                                Runnable checkActive) throws IOException {
+    private static boolean publish(Path directory, BatchMarkdownExportFile file, Existing approved,
+                                   Runnable checkActive, UnsavedDocumentOutputs drafts) throws IOException {
         Path target = directory.resolve(file.fileName());
         if (approved == null) {
+            if (drafts.contains(target)) return false;
             writeNew(target, file.markdown(), checkActive);
-            return;
+            return true;
         }
         Path staged = Files.createTempFile(directory, ".doc-view-", ".tmp");
         try {
@@ -129,7 +140,9 @@ final class BatchMarkdownExportWriter {
             checkActive.run();
             if (!approved.equals(inspect(target, checkActive))) throw new IOException("Target changed");
             checkActive.run();
+            if (drafts.contains(target)) return false;
             Files.move(staged, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            return true;
         } finally {
             Files.deleteIfExists(staged);
         }

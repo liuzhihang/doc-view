@@ -257,6 +257,46 @@ public final class ProjectDocumentExporterTest extends TestCase {
         assertNoTemporaryFiles();
     }
 
+    public void testTargetCreatedDuringLockedPreflightCancelsWholeBatch() throws Exception {
+        List<ProjectDocumentPage> pages = ProjectDocumentExporter.normalizePages(List.of(
+                page("core", "src/main/java/example/Api.java", "first", List.of(), "# First\n"),
+                page("core", "src/main/java/example/Api.java", "second", List.of(), "# Second\n")));
+        Path library = projectRoot.resolve("docs/doc-view");
+        Path target = library.resolve("apis").resolve(pages.getFirst().identity().pageFileName());
+        var indicator = new TestProgressIndicator() {
+            private int lockedPages;
+
+            @Override
+            public void checkCanceled() {
+                super.checkCanceled();
+                if (!Files.exists(library.resolve(".doc-view.lock"))) return;
+                boolean inPreflight = StackWalker.getInstance().walk(frames -> frames.anyMatch(frame ->
+                        frame.getClassName().equals(ProjectDocumentExporter.class.getName())
+                                && frame.getMethodName().equals("preflight")));
+                if (inPreflight && ++lockedPages == 2) {
+                    // The first target was absent when checked, but another writer now owns it.
+                    try {
+                        Files.writeString(target, "user-owned\n", java.nio.file.StandardOpenOption.CREATE_NEW);
+                    } catch (IOException failure) {
+                        throw new AssertionError(failure);
+                    }
+                }
+            }
+        };
+
+        try {
+            new ProjectDocumentExporter().export(projectRoot, snapshot(pages), indicator);
+            fail("expected a target created during locked preflight to cancel the batch");
+        } catch (ProjectDocumentConflictException exception) {
+            assertTrue(exception.conflicts().contains("docs/doc-view/apis/" + target.getFileName()));
+        }
+        assertEquals("user-owned\n", Files.readString(target));
+        assertFalse(Files.exists(library.resolve("apis").resolve(pages.getLast().identity().pageFileName())));
+        assertFalse(Files.exists(library.resolve("index.md")));
+        assertFalse(Files.exists(library.resolve("index.json")));
+        assertNoTemporaryFiles();
+    }
+
     public void testTargetCreatedAfterPreflightCancelsWholeBatch() throws Exception {
         ProjectDocumentPage page = page("core", "src/main/java/example/NewApi.java", "create", List.of(), "# New\n");
         Path target = projectRoot.resolve("docs/doc-view/apis").resolve(page.identity().pageFileName());
@@ -482,7 +522,7 @@ public final class ProjectDocumentExporterTest extends TestCase {
         return exporter.export(projectRoot, snapshot(pages), new TestProgressIndicator());
     }
 
-    static final class TestProgressIndicator implements ProgressIndicator {
+    static class TestProgressIndicator implements ProgressIndicator {
         private volatile boolean canceled;
 
         @Override

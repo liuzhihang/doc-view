@@ -19,11 +19,12 @@ import java.util.ResourceBundle;
 
 public final class ProjectDocumentLibraryUiTest extends LightPlatformTestCase {
 
-    public void testExportMenuContainsFourProjectAndMarkdownActionsWithoutAddingToolbarControls() throws Exception {
+    public void testExportMenuContainsReviewBeforeGenerationWithoutAddingToolbarControls() throws Exception {
         Document descriptor = loadPluginDescriptor();
         Element exportMenu = findById(descriptor, "group", "liuzhihang.doc.tool.window.toolbar.action.export.menu");
         assertEquals(List.of(
                         "action:liuzhihang.doc.tool.window.toolbar.action.export",
+                        "action:liuzhihang.doc.tool.window.toolbar.action.project.review",
                         "action:liuzhihang.doc.tool.window.toolbar.action.project.export",
                         "action:liuzhihang.doc.tool.window.toolbar.action.project.open",
                         "action:liuzhihang.doc.tool.window.toolbar.action.project.search"),
@@ -44,6 +45,8 @@ public final class ProjectDocumentLibraryUiTest extends LightPlatformTestCase {
 
     public void testProjectDocumentActionsAreRegisteredAndLocalizedInEnglishAndChinese() {
         ActionManager manager = ActionManager.getInstance();
+        assertAction(manager, "liuzhihang.doc.tool.window.toolbar.action.project.review",
+                "Review Project Changes…", "查看接口变更…");
         assertAction(manager, "liuzhihang.doc.tool.window.toolbar.action.project.export",
                 "Generate or Update Project Docs", "生成或更新项目文档");
         assertAction(manager, "liuzhihang.doc.tool.window.toolbar.action.project.open",

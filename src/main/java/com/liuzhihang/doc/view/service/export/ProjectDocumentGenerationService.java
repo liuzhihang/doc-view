@@ -36,6 +36,31 @@ public final class ProjectDocumentGenerationService {
     public record Outcome(ProjectDocumentSnapshot snapshot, ProjectDocumentExportResult publication) {}
 
     public Outcome generate(ProgressIndicator indicator) throws IOException {
+        return generate(indicator, null);
+    }
+
+    public Outcome generate(ProgressIndicator indicator, ProjectDocumentReview.Approval approval) throws IOException {
+        return withSnapshot(indicator, (root, index, epoch, snapshot) -> {
+            if (approval != null) approval.checkInputs(root, index);
+            var publication = new ProjectDocumentExporter().export(root, snapshot, indicator,
+                    () -> !project.isDisposed(), () -> {
+                        if (!index.isInputEpochCurrent(epoch)) throw ProjectDocumentReview.stale();
+                    }, committed -> index.installCommittedIndex(committed, epoch), approval);
+            return new Outcome(snapshot, publication);
+        });
+    }
+
+    public ProjectDocumentReview review(ProgressIndicator indicator) throws IOException {
+        return withSnapshot(indicator, (root, index, epoch, snapshot) ->
+                ProjectDocumentReview.inspect(root, index, epoch, snapshot, indicator));
+    }
+
+    @FunctionalInterface
+    private interface SnapshotOperation<T> {
+        T run(Path root, ProjectDocumentIndexService index, long epoch, ProjectDocumentSnapshot snapshot) throws IOException;
+    }
+
+    private <T> T withSnapshot(ProgressIndicator indicator, SnapshotOperation<T> action) throws IOException {
         var application = ApplicationManager.getApplication();
         if (application.isDispatchThread() || application.isReadAccessAllowed()) {
             throw new IllegalStateException("Project document generation requires a background thread without read access");
@@ -49,13 +74,13 @@ public final class ProjectDocumentGenerationService {
                     "Project documentation is already being generated");
         }
         AtomicBoolean timedOut = new AtomicBoolean();
-        AtomicReference<Outcome> completed = new AtomicReference<>();
+        AtomicReference<T> completed = new AtomicReference<>();
         var deadline = AppExecutorUtil.getAppScheduledExecutorService().schedule(() -> {
             timedOut.set(true);
             indicator.cancel();
         }, 120, TimeUnit.SECONDS);
         try {
-            com.intellij.openapi.util.Computable<Outcome> operation = () -> {
+            com.intellij.openapi.util.Computable<T> operation = () -> {
                 indicator.checkCanceled();
                 // Commit editor text to PSI, but never save documents as a side effect of generation.
                 ApplicationManager.getApplication().invokeAndWait(() -> {
@@ -85,16 +110,15 @@ public final class ProjectDocumentGenerationService {
                             "Project has no local directory");
                 }
                 try {
-                    var publication = new ProjectDocumentExporter().export(Path.of(basePath), snapshot, indicator,
-                            () -> !project.isDisposed(), () -> {
-                                if (!index.isInputEpochCurrent(epoch)) {
-                                    throw new ProjectDocumentGenerationException(
-                                            ProjectDocumentGenerationException.Code.SOURCE_CHANGED);
-                                }
-                            }, committed -> index.installCommittedIndex(committed, epoch));
-                    Outcome outcome = new Outcome(snapshot, publication);
-                    completed.set(outcome);
-                    return outcome;
+                    T result = action.run(Path.of(basePath), index, epoch, snapshot);
+                    // Only a successful disk commit takes precedence over late cancellation.
+                    if (result instanceof Outcome) completed.set(result);
+                    return result;
+                } catch (ProjectDocumentQueryException failure) {
+                    // The read API wraps cancellation. Restore it so the outer deadline can distinguish a timeout.
+                    if (failure.code() != ProjectDocumentQueryException.Code.CANCELLED) throw failure;
+                    if (failure.getCause() instanceof ProcessCanceledException cancelled) throw cancelled;
+                    throw new ProcessCanceledException();
                 } catch (IOException failure) {
                     throw new UncheckedIOException(failure);
                 }

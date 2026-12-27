@@ -32,6 +32,33 @@ public final class PluginLocalizationTest extends TestCase {
             "settings.rules.required.parameters",
             "settings.rules.field.name.order");
 
+    public void testDocEditorCanBeFoundByItsNameAndChineseFieldEditingTerm() throws Exception {
+        String prefix = "action.liuzhihang.doc.editor.";
+        Properties english = load(BASE_BUNDLE);
+        Properties chinese = load(SIMPLIFIED_CHINESE_BUNDLE);
+        assertEquals("Doc Editor", english.getProperty(prefix + "text"));
+        String title = chinese.getProperty(prefix + "text");
+        // IDEA's multi-word action search misses "Doc Editor" inside full-width parentheses.
+        assertEquals("Doc Editor · 参数编辑器", title);
+        for (Properties bundle : List.of(english, chinese)) {
+            String description = bundle.getProperty(prefix + "description", "");
+            assertTrue(description, description.contains("JSON") && description.contains("Markdown"));
+            assertEquals(bundle.getProperty(prefix + "text"), bundle.getProperty("action.doc.editor"));
+        }
+        assertTrue(english.getProperty(prefix + "description").contains("required"));
+        assertTrue(chinese.getProperty(prefix + "description").contains("必填"));
+    }
+
+    public void testReviewActionAndConfirmationDistinguishInspectionFromUpdatingAll() throws Exception {
+        String key = "action.liuzhihang.doc.tool.window.toolbar.action.project.review.text";
+        Properties english = load(BASE_BUNDLE);
+        Properties chinese = load(SIMPLIFIED_CHINESE_BUNDLE);
+        assertEquals("Review Project Changes…", english.getProperty(key));
+        assertEquals("查看接口变更…", chinese.getProperty(key));
+        assertTrue(english.getProperty("project.review.update").contains("All"));
+        assertTrue(chinese.getProperty("project.review.update").contains("全部"));
+    }
+
     public void testWholeCatalogActionsAndBatchPromptStateTheirScopeInBothLanguages() throws Exception {
         String prefix = "action.liuzhihang.doc.tool.window.toolbar.action.";
         Properties english = load(BASE_BUNDLE);

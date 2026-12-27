@@ -75,6 +75,7 @@ public final class YuQueServiceImpl implements DocViewUploadService {
         }
         boolean credentialConfigured = IntegrationCredentialService.getInstance(project)
                 .readStatus(IntegrationCredentialService.Provider.YUQUE).apiTokenConfigured();
+        ProgressManager.checkCanceled();
         if (!credentialConfigured) {
             showConfiguration(project);
             return false;
@@ -83,7 +84,9 @@ public final class YuQueServiceImpl implements DocViewUploadService {
     }
 
     private static void showConfiguration(Project project) {
+        var indicator = ProgressManager.getInstance().getProgressIndicator();
         DocViewBackgroundTasks.invokeLater(project, () -> {
+            if (indicator != null && indicator.isCanceled()) return;
             DocViewNotification.notifyError(project, DocViewBundle.message("notify.yuque.info.settings"));
             ShowSettingsUtil.getInstance().showSettingsDialog(project, YuQueSettingsConfigurable.class);
         });
@@ -130,7 +133,6 @@ public final class YuQueServiceImpl implements DocViewUploadService {
             }
 
             String yuQueDocUrl = siteUrl + "/" + namespace + "/" + yuQueResponse.getData().getSlug();
-            ProgressManager.checkCanceled();
             if (project.isDisposed()) throw new ProcessCanceledException();
             return UploadResult.success(yuQueDocUrl);
         } catch (Exception error) {

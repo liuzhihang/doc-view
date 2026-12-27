@@ -7,6 +7,8 @@ import com.intellij.openapi.actionSystem.AnAction;
 import com.intellij.openapi.actionSystem.AnActionEvent;
 import com.intellij.openapi.actionSystem.DataContext;
 import com.intellij.openapi.actionSystem.ToggleAction;
+import com.intellij.openapi.command.WriteCommandAction;
+import com.intellij.openapi.fileEditor.FileDocumentManager;
 import com.intellij.openapi.editor.Editor;
 import com.intellij.openapi.editor.EditorFactory;
 import com.intellij.openapi.editor.EditorKind;
@@ -23,7 +25,9 @@ import com.intellij.openapi.Disposable;
 import com.intellij.openapi.util.registry.Registry;
 import com.intellij.openapi.util.registry.RegistryValue;
 import com.intellij.psi.PsiClass;
+import com.intellij.psi.PsiDocumentManager;
 import com.intellij.psi.PsiMethod;
+import com.intellij.testFramework.DumbModeTestUtils;
 import com.intellij.testFramework.EdtTestUtil;
 import com.intellij.testFramework.PlatformTestUtil;
 import com.intellij.testFramework.ServiceContainerUtil;
@@ -311,7 +315,7 @@ public final class PreviewLifecycleTest extends LightJavaCodeInsightFixtureTestC
     public void testClassPreviewKeepsWholeRouteSegmentsWhenAvailable() throws Exception {
         EdtTestUtil.runInEdtAndWait(() -> {
             String route = "GET /v1/billing/organizations/users/by-name";
-            var item = new PreviewCatalogItem("Users", route, "Users  find(String)  " + route);
+            var item = new PreviewCatalogItem("Users", route, "Users  find(String)  " + route, "find(String)");
             var renderer = new PreviewCatalogItem.Renderer();
             var list = new javax.swing.JList<>(new PreviewCatalogItem[]{item});
             javax.swing.JLabel detail = (javax.swing.JLabel) renderer.getComponent(1);
@@ -362,6 +366,173 @@ public final class PreviewLifecycleTest extends LightJavaCodeInsightFixtureTestC
         });
         awaitPreviewStatusCallbacks();
         assertTrue(documentText(form).contains("/monitor/live"));
+    }
+
+    private static final String ORIGINAL = """
+            package preview;
+            import org.springframework.web.bind.annotation.*;
+            @RestController public class RefreshApi {
+                @GetMapping("/first") public void find(int id) {}
+                @GetMapping("/second") public void find(long id) {}
+            }
+            """;
+    private static final String REORDERED = ORIGINAL.replace("first", "updated").replace("second", "other")
+            .replace("long id", "int key").replace("int id", "long id");
+
+    private void refresh(PreviewForm form) {
+        EdtTestUtil.runInEdtAndWait(() -> {
+            var action = previewAction(form, "ui.preview.refresh");
+            action.actionPerformed(previewEvent(action));
+        });
+        awaitRefresh(form);
+    }
+
+    private static void awaitRefresh(PreviewForm form) {
+        // A document commit can enqueue the load after the background queue first becomes idle.
+        Document document = fieldValue(form, "markdownDocument", Document.class);
+        var pending = Set.of(DocViewBundle.message("ui.preview.loading"), DocViewBundle.message("ui.preview.rendering"));
+        PlatformTestUtil.waitWithEventsDispatching("Preview refresh should reach a terminal state",
+                () -> !pending.contains(document.getText()), 5_000);
+    }
+
+    private void editSource(Document document, String text) {
+        WriteCommandAction.runWriteCommandAction(project, () -> document.setText(text));
+    }
+
+    public void testPinnedRefreshKeepsOverloadAcrossUnsavedReorderAndDoesNotGuessAfterRemoval() throws Exception {
+        var owner = myFixture.addClass(ORIGINAL);
+        var source = PsiDocumentManager.getInstance(project).getDocument(owner.getContainingFile());
+        var form = openClassPreview(owner);
+        var rows = fieldValue(form, "catalogList", javax.swing.JList.class);
+        EdtTestUtil.runInEdtAndWait(() -> {
+            var pin = (ToggleAction) previewAction(form, "action.pin");
+            pin.setSelected(previewEvent(pin), true);
+            rows.setSelectedIndex(1);
+        });
+        awaitPreviewStatusCallbacks();
+        assertTrue(documentText(form).contains("/second"));
+        editSource(source, REORDERED);
+        refresh(form);
+        assertEquals(0, rows.getSelectedIndex());
+        assertTrue(fieldValue(form, "pinned", Boolean.class));
+        assertTrue(documentText(form), documentText(form).contains("/updated"));
+        assertTrue(FileDocumentManager.getInstance().isDocumentUnsaved(source));
+        editSource(source, REORDERED.replace("int key", "long key"));
+        refresh(form);
+        assertEquals(-1, rows.getSelectedIndex());
+        assertEquals(DocViewBundle.message("ui.preview.refresh.missing"), documentText(form));
+        assertNoOldOutputs(form);
+        editSource(source, REORDERED.replace("long id", "boolean id"));
+        refresh(form);
+        assertEquals(-1, rows.getSelectedIndex());
+        assertEquals(DocViewBundle.message("ui.preview.refresh.missing"), documentText(form));
+        assertNoOldOutputs(form);
+        EdtTestUtil.runInEdtAndWait(() -> rows.setSelectedIndex(1));
+        awaitPreviewStatusCallbacks();
+        assertTrue(documentText(form).contains("/other"));
+    }
+
+    public void testSingleMethodRefreshUsesCurrentTemplateAndNeverFallsBackToClass() throws Exception {
+        var owner = myFixture.addClass(ORIGINAL);
+        var source = PsiDocumentManager.getInstance(project).getDocument(owner.getContainingFile());
+        var form = new PreviewForm(owner, owner.getMethods()[1]);
+        forms.add(form);
+        EdtTestUtil.runInEdtAndWait(() -> {
+            initializeUi(form);
+            invoke(form, "buildDoc", new Class<?>[0]);
+        });
+        awaitPreviewStatusCallbacks();
+        assertTrue(documentText(form).contains("/second"));
+        var settings = TemplateSettings.getInstance(project);
+        String previous = settings.getSpringTemplate();
+        try {
+            settings.setSpringTemplate("Current $DocView.path");
+            editSource(source, REORDERED);
+            refresh(form);
+            assertEquals("Current /updated", documentText(form));
+            assertEquals(1, fieldValue(form, "docViewList", List.class).size());
+            editSource(source, REORDERED.replace("long id", "double id"));
+            refresh(form);
+            assertEquals(DocViewBundle.message("ui.preview.refresh.unavailable"), documentText(form));
+            assertNoOldOutputs(form);
+            editSource(source, ORIGINAL);
+            EdtTestUtil.runInEdtAndWait(() -> fieldValue(form, "retryButton", JButton.class).doClick(0));
+            awaitRefresh(form);
+            assertEquals("Current /second", documentText(form));
+        } finally {
+            settings.setSpringTemplate(previous);
+        }
+    }
+
+    private static void assertNoOldOutputs(PreviewForm form) {
+        EdtTestUtil.runInEdtAndWait(() -> {
+            assertNull(fieldValue(form, "currentDocView", DocView.class));
+            assertNull(fieldValue(form, "currentMarkdownText", String.class));
+            assertActionEnabled(form, "action.upload", false);
+            assertActionEnabled(form, "action.copy", false);
+            assertActionEnabled(form, "action.export", false);
+            assertNull(invoke(form, "captureAllExport", new Class<?>[0]));
+        });
+    }
+
+    public void testRefreshRejectsOlderLoadsAndRendersAndCannotFollowRenamedOwner() throws Exception {
+        var owner = myFixture.addClass(ORIGINAL);
+        var source = PsiDocumentManager.getInstance(project).getDocument(owner.getContainingFile());
+        var form = openClassPreview(owner);
+        editSource(source, ORIGINAL.replace("RefreshApi", "OtherApi"));
+        EdtTestUtil.runInEdtAndWait(() -> {
+            long load = fieldValue(form, "loadRequest", AtomicLong.class).get();
+            long render = fieldValue(form, "renderRequest", AtomicLong.class).get();
+            DocView old = fieldValue(form, "currentDocView", DocView.class);
+            assertNotNull(old);
+            var action = previewAction(form, "ui.preview.refresh");
+            action.actionPerformed(previewEvent(action));
+            invoke(form, "applyDocViewList", new Class<?>[]{List.class, Map.class, List.class, long.class},
+                    List.of(old), Map.of(), List.of(), load);
+            invoke(form, "applyMarkdown", new Class<?>[]{DocView.class, String.class, String.class, long.class},
+                    old, "Stale", null, render);
+            assertNoOldOutputs(form);
+            assertActionEnabled(form, "action.upload.all", false);
+            assertActionEnabled(form, "action.export.all", false);
+            assertEquals(0, fieldValue(form, "catalogList", javax.swing.JList.class).getModel().getSize());
+        });
+        awaitRefresh(form);
+        assertEquals(DocViewBundle.message("ui.preview.refresh.unavailable"), documentText(form));
+        assertNoOldOutputs(form);
+    }
+
+    public void testRefreshDuringIndexingAndCancellationKeepsTargetForRetry() throws Exception {
+        var form = openClassPreview(myFixture.addClass(ORIGINAL));
+        var rows = fieldValue(form, "catalogList", javax.swing.JList.class);
+        EdtTestUtil.runInEdtAndWait(() -> rows.setSelectedIndex(1));
+        awaitPreviewStatusCallbacks();
+        DumbModeTestUtils.runInDumbModeSynchronously(project, () -> {
+            var action = previewAction(form, "ui.preview.refresh");
+            action.actionPerformed(previewEvent(action));
+        });
+        assertNoOldOutputs(form);
+        assertEquals(DocViewBundle.message("ui.preview.refresh.indexing"), documentText(form));
+        EdtTestUtil.runInEdtAndWait(() -> fieldValue(form, "retryButton", JButton.class).doClick(0));
+        awaitRefresh(form);
+        assertTrue(documentText(form).contains("/second"));
+        var dubbo = createListForm();
+        EdtTestUtil.runInEdtAndWait(() -> {
+            initializeUi(dubbo);
+            invoke(dubbo, "buildDoc", new Class<?>[0]);
+        });
+        awaitPreviewStatusCallbacks();
+        Disposable owner = Disposer.newDisposable();
+        try {
+            replaceListService(owner, () -> { throw new ProcessCanceledException(); });
+            refresh(dubbo);
+            assertEquals(DocViewBundle.message("ui.preview.load.cancelled"), documentText(dubbo));
+            assertNoOldOutputs(dubbo);
+        } finally {
+            Disposer.dispose(owner);
+        }
+        EdtTestUtil.runInEdtAndWait(() -> fieldValue(dubbo, "retryButton", JButton.class).doClick(0));
+        awaitRefresh(dubbo);
+        assertNotNull(fieldValue(dubbo, "currentMarkdownText", String.class));
     }
 
     public void testPinOnlyAffectsThisPreviewAndCloseIsAvailable() throws Exception {

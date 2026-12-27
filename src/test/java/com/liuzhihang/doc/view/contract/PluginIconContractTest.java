@@ -68,6 +68,7 @@ public final class PluginIconContractTest extends LightJavaCodeInsightFixtureTes
             }
         }
         assertEquals(Set.of("liuzhihang.doc.tool.window.toolbar.action.export",
+                        "liuzhihang.doc.tool.window.toolbar.action.project.review",
                         "liuzhihang.doc.tool.window.toolbar.action.project.export",
                         "liuzhihang.doc.tool.window.toolbar.action.project.open",
                         "liuzhihang.doc.tool.window.toolbar.action.project.search"), children);
@@ -85,6 +86,11 @@ public final class PluginIconContractTest extends LightJavaCodeInsightFixtureTes
         assertEquals(projectActionName, projectAction.getAttribute("text"));
         assertEquals("AllIcons.ToolbarDecorator.Export", markdownAction.getAttribute("icon"));
         assertEquals("AllIcons.Actions.AddFile", projectAction.getAttribute("icon"));
+        Element review = findById(descriptor, "action", "liuzhihang.doc.tool.window.toolbar.action.project.review");
+        assertEquals("AllIcons.Actions.Diff", review.getAttribute("icon"));
+        assertEquals(DocViewBundle.message("action.liuzhihang.doc.tool.window.toolbar.action.project.review.text"),
+                review.getAttribute("text"));
+        assertFalse(toolbarActionChildren.contains(review.getAttribute("id")));
         Element openDocs = findById(descriptor, "action", "liuzhihang.doc.tool.window.toolbar.action.project.open");
         assertEquals("AllIcons.FileTypes.Markdown", openDocs.getAttribute("icon"));
     }

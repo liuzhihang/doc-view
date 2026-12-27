@@ -2,8 +2,11 @@ package com.liuzhihang.doc.view.utils;
 
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.application.ModalityState;
+import com.intellij.openapi.fileEditor.FileEditorManager;
+import com.intellij.openapi.fileEditor.FileEditorOpenRequest;
 import com.intellij.openapi.progress.ProcessCanceledException;
 import com.intellij.openapi.project.Project;
+import com.intellij.openapi.vfs.VirtualFile;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.concurrent.CancellationException;
@@ -16,6 +19,11 @@ import java.util.function.Consumer;
 /** Delivers the result of an asynchronous editor open on the EDT while dropping stale requests. */
 public final class FileEditorOpenSupport {
     private FileEditorOpenSupport() {}
+
+    public static CompletableFuture<?> openFocused(Project project, VirtualFile file) {
+        return FileEditorManager.getInstance(project).requestOpenFile(file,
+                FileEditorOpenRequest.withFocus(true).withSelectAsCurrent(true));
+    }
 
     public static <T> void whenOpened(Project project,
                                       CompletableFuture<T> openResult,

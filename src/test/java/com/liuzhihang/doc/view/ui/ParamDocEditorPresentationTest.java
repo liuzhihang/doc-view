@@ -200,7 +200,9 @@ public final class ParamDocEditorPresentationTest extends LightJavaCodeInsightFi
             Component[] footerButtons = actionButtonComponents(footerToolbar);
             Component[] headButtons = actionButtonComponents(headToolbar);
             assertEquals("Each icon-only footer action must have a toolbar button", 3, footerButtons.length);
-            assertEquals("Each head action must have a toolbar button", 2, headButtons.length);
+            assertEquals("The editor needs settings, pin and an explicit close action", 3, headButtons.length);
+            assertTrue(headToolbar.getActions().stream()
+                    .anyMatch(action -> action.getTemplatePresentation().getIcon() == AllIcons.Actions.Close));
             for (Component actionButton : java.util.stream.Stream.concat(
                     java.util.Arrays.stream(footerButtons), java.util.Arrays.stream(headButtons)).toList()) {
                 assertTrue("Parameter editor toolbar buttons must be reachable by keyboard focus", actionButton.isFocusable());
@@ -233,7 +235,7 @@ public final class ParamDocEditorPresentationTest extends LightJavaCodeInsightFi
                     PsiDocumentManager.getInstance(getProject()).getDocument(psiFile), getProject(), EditorKind.UNTYPED));
             createdForm.set(ParamDocEditorForm.getInstance(getProject(), psiFile, createdEditor.get(), psiClass));
             createdRootPanel.set(fieldValue(createdForm.get(), "rootPanel", JPanel.class));
-            createdTable.set(new FocusTrackingParamTreeTableView(createParameterModel(), new CountingCellEditor(false)));
+            createdTable.set(new FocusTrackingParamTreeTableView(createParameterModel(psiClass), new CountingCellEditor(false)));
             setFieldValue(createdForm.get(), "tableView", createdTable.get());
             popupLifetime.set(Disposer.newDisposable("parameter popup shortcut test"));
             invokePopupShortcutRegistration(createdForm.get(), popupLifetime.get());
@@ -307,7 +309,7 @@ public final class ParamDocEditorPresentationTest extends LightJavaCodeInsightFi
                 popupCreatedBeforeTable.set(loadingBuilder.createPopup());
 
                 DocViewParamData parameter = new DocViewParamData();
-                parameter.setPsiElement(owner);
+                parameter.setPsiElement(owner.getFields()[0]);
                 parameter.setName("id");
                 parameter.setType("String");
                 parameter.setDesc("initial draft");
@@ -321,7 +323,7 @@ public final class ParamDocEditorPresentationTest extends LightJavaCodeInsightFi
                 paramScrollPane.setViewportView(table);
 
                 table.setValueAt("committed draft", 0, 3);
-                assertSame(parameter, table.getModifiedMap().get(owner));
+                assertSame(parameter, table.getModifiedMap().get(owner.getFields()[0]));
                 assertTrue("The loaded description cell must start editing", table.editCellAt(0, 3));
                 Component component = table.getEditorComponent();
                 assertTrue("Description editing uses its real scroll pane", component instanceof JBScrollPane);
@@ -339,7 +341,7 @@ public final class ParamDocEditorPresentationTest extends LightJavaCodeInsightFi
                 assertEquals("An uncommitted edit must not replace the committed table draft",
                         "committed draft", parameter.getDesc());
                 assertSame("The prior committed draft remains eligible for writeback",
-                        parameter, table.getModifiedMap().get(owner));
+                        parameter, table.getModifiedMap().get(owner.getFields()[0]));
 
                 KeyEvent secondEscape = new KeyEvent(table, KeyEvent.KEY_PRESSED,
                         System.currentTimeMillis(), 0, KeyEvent.VK_ESCAPE, KeyEvent.CHAR_UNDEFINED);
@@ -378,7 +380,7 @@ public final class ParamDocEditorPresentationTest extends LightJavaCodeInsightFi
             createdForm.set(ParamDocEditorForm.getInstance(getProject(), psiFile, createdEditor.get(), psiClass));
             createdRootPanel.set(fieldValue(createdForm.get(), "rootPanel", JPanel.class));
             CountingCellEditor rejectingEditor = new CountingCellEditor(false);
-            createdTable.set(new FocusTrackingParamTreeTableView(createParameterModel(), rejectingEditor));
+            createdTable.set(new FocusTrackingParamTreeTableView(createParameterModel(psiClass), rejectingEditor));
             setFieldValue(createdForm.get(), "tableView", createdTable.get());
             popupLifetime.set(Disposer.newDisposable("parameter popup edit test"));
             invokePopupShortcutRegistration(createdForm.get(), popupLifetime.get());
@@ -467,9 +469,10 @@ public final class ParamDocEditorPresentationTest extends LightJavaCodeInsightFi
         }
     }
 
-    private static ListTreeTableModelOnColumns createParameterModel() {
+    private static ListTreeTableModelOnColumns createParameterModel(PsiClass owner) {
         DefaultMutableTreeNode root = new DefaultMutableTreeNode();
         DocViewParamData data = new DocViewParamData();
+        data.setPsiElement(owner.getFields()[0]);
         data.setName("id");
         data.setType("String");
         data.setDesc("identifier");

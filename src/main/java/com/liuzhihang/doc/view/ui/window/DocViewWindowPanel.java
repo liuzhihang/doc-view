@@ -1,5 +1,7 @@
 package com.liuzhihang.doc.view.ui.window;
 
+import com.intellij.diff.DiffManager;
+import com.intellij.diff.requests.SimpleDiffRequest;
 import com.intellij.ide.util.treeView.AbstractTreeStructure;
 import com.intellij.ide.util.treeView.NodeRenderer;
 import com.intellij.icons.AllIcons;
@@ -14,9 +16,7 @@ import com.intellij.openapi.actionSystem.DefaultActionGroup;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.application.ModalityState;
 import com.intellij.openapi.application.ReadAction;
-import com.intellij.openapi.fileEditor.FileEditorOpenRequest;
 import com.intellij.openapi.ide.CopyPasteManager;
-import com.intellij.openapi.fileEditor.FileEditorManager;
 import com.intellij.openapi.progress.ProgressIndicator;
 import com.intellij.openapi.progress.ProgressManager;
 import com.intellij.openapi.progress.Task;
@@ -106,8 +106,11 @@ public class DocViewWindowPanel extends SimpleToolWindowPanel implements Disposa
     private final ToolWindow toolWindow;
     private final StructureTreeModel<AbstractTreeStructure> treeModel;
     private final JLabel inlineStatus = new JBLabel();
-    private final JButton generateProjectDocsButton = new JButton();
-    private final JButton searchProjectDocsButton = new JButton();
+    private final DocumentButton generateProjectDocsButton = new DocumentButton(AllIcons.Actions.AddFile,
+            DocViewBundle.message("project.library.generate.short"), DocViewBundle.message("project.library.generate"));
+    private final DocumentButton searchProjectDocsButton = new DocumentButton(AllIcons.Actions.Find,
+            DocViewBundle.message("project.library.search.short"),
+            DocViewBundle.message("action.liuzhihang.doc.tool.window.toolbar.action.project.search.text"));
     private final ComboBox<SearchFilter> searchFilter = new ComboBox<>();
     private final JPanel centerCards = new JPanel(new CardLayout());
     private DefaultListModel<Row> searchResultsModel = new DefaultListModel<>();
@@ -118,14 +121,33 @@ public class DocViewWindowPanel extends SimpleToolWindowPanel implements Disposa
         }
     };
     private final JButton backToCatalogButton = new JButton();
-    private final JButton openSelectedButton = new JButton();
-    private final JButton nextPageButton = new JButton();
+    private final DocumentButton compareSelectedButton = new DocumentButton(AllIcons.Actions.Diff,
+            DocViewBundle.message("search.compare.short"), DocViewBundle.message("search.compare.action"));
+    private final DocumentButton openSelectedButton = new DocumentButton(AllIcons.FileTypes.Markdown,
+            DocViewBundle.message("project.library.open.markdown"));
+    private final DocumentButton nextPageButton = new DocumentButton(AllIcons.General.ArrowDown,
+            DocViewBundle.message("project.library.search.more"));
     private final JButton clearModuleButton = new JButton();
     private String searchModule;
     private final JButton resetSearchButton = new JButton();
     private final JPanel noMatches = new JPanel(new java.awt.GridBagLayout());
     private final JPanel searchBody = new JPanel(new BorderLayout());
-    private final JPanel searchActions = new JPanel(new BorderLayout());
+    private final JPanel selectedActions = new JPanel(new BorderLayout(JBUI.scale(6), 0));
+    private final JPanel searchActions = new JPanel(new BorderLayout(JBUI.scale(6), 0)) {
+        @Override
+        public void doLayout() {
+            if (getWidth() > 0 && selectedActions.getParent() == this) {
+                // Reserve an icon for every action before allocating space for captions.
+                boolean paged = nextPageButton.getParent() == this;
+                int space = getWidth() - JBUI.scale(paged ? 12 : 6);
+                int compare = compareSelectedButton.iconWidth();
+                space -= openSelectedButton.fit(space - compare - (paged ? nextPageButton.iconWidth() : 0));
+                if (paged) space -= nextPageButton.fit(space - compare);
+                compareSelectedButton.fit(space);
+            }
+            super.doLayout();
+        }
+    };
     private final JList<Row> searchResults = new JList<>(searchResultsModel) {
         @Override public boolean getScrollableTracksViewportWidth() { return true; }
     };
@@ -182,36 +204,12 @@ public class DocViewWindowPanel extends SimpleToolWindowPanel implements Disposa
         catalogTree = new SimpleTree(new AsyncTreeModel(treeModel, this));
         initCatalogTree();
 
-        JPanel statusStrip = new JPanel(new BorderLayout(JBUI.scale(8), 0));
-        inlineStatus.setBorder(JBUI.Borders.empty(4, 8));
-        generateProjectDocsButton.setText(DocViewBundle.message("project.library.generate.short"));
-        generateProjectDocsButton.setIcon(AllIcons.Actions.AddFile);
-        generateProjectDocsButton.setToolTipText(DocViewBundle.message("project.library.generate"));
-        generateProjectDocsButton.getAccessibleContext().setAccessibleName(DocViewBundle.message("project.library.generate"));
-        generateProjectDocsButton.setVisible(false);
-        generateProjectDocsButton.addActionListener(event -> ProjectDocumentExportAction.generateProject(project));
-        String searchLabel = DocViewBundle.message("action.liuzhihang.doc.tool.window.toolbar.action.project.search.text");
-        searchProjectDocsButton.setText(DocViewBundle.message("project.library.search.short"));
-        searchProjectDocsButton.setIcon(AllIcons.Actions.Find);
-        searchProjectDocsButton.setToolTipText(searchLabel);
-        searchProjectDocsButton.getAccessibleContext().setAccessibleName(searchLabel);
-        searchProjectDocsButton.setVisible(false);
-        searchProjectDocsButton.addActionListener(event -> showProjectSearch());
-        initSearchFilter();
-        Box statusActions = Box.createHorizontalBox();
-        statusActions.add(generateProjectDocsButton);
-        statusActions.add(searchProjectDocsButton);
-        statusActions.add(searchFilter);
-        statusActions.setBorder(JBUI.Borders.emptyRight(4));
-        statusStrip.add(inlineStatus, BorderLayout.CENTER);
-        statusStrip.add(statusActions, BorderLayout.EAST);
-
         centerCards.add(ScrollPaneFactory.createScrollPane(catalogTree), CATALOG_CARD);
         searchCard = createSearchCard();
         centerCards.add(searchCard, SEARCH_CARD);
 
         JPanel content = new JPanel(new BorderLayout());
-        content.add(statusStrip, BorderLayout.NORTH);
+        content.add(createStatusStrip(), BorderLayout.NORTH);
         content.add(centerCards, BorderLayout.CENTER);
         setContent(content);
 
@@ -223,6 +221,8 @@ public class DocViewWindowPanel extends SimpleToolWindowPanel implements Disposa
                     announcedCommit = committedSnapshotId;
                     ApplicationManager.getApplication().invokeLater(() -> {
                         if (!isUsable()) return;
+                        long match = projectStatusDetail.comparisonEpoch();
+                        if (match >= 0 && inputEpoch > match) updateProjectStatusDetail("");
                         if (!hasCurrentRows()) {
                             cancelRowAction();
                             updateSearchSelectionState();
@@ -232,6 +232,90 @@ public class DocViewWindowPanel extends SimpleToolWindowPanel implements Disposa
                 });
         updateCatalogTree();
         refreshProjectDocumentStatus();
+    }
+
+    /** Keeps the same button and keyboard bindings when the tool window is resized. */
+    private static final class DocumentButton extends JButton {
+        private String caption;
+        private int expandedWidth;
+
+        private DocumentButton(Icon icon, String text) {
+            this(icon, text, text);
+        }
+
+        private DocumentButton(Icon icon, String text, String description) {
+            super(icon);
+            describe(text, description);
+        }
+
+        private void describe(String text, String description) {
+            if (!text.equals(caption)) {
+                caption = text;
+                setText(text);
+            }
+            setToolTipText(description);
+            getAccessibleContext().setAccessibleName(description);
+        }
+
+        private int iconWidth() {
+            return super.getPreferredSize().height;
+        }
+
+        private int fit(int available) {
+            if (!getText().isEmpty()) expandedWidth = super.getPreferredSize().width;
+            String text = available >= expandedWidth ? caption : "";
+            if (!text.equals(getText())) setText(text);
+            return getPreferredSize().width;
+        }
+
+        @Override
+        public Dimension getPreferredSize() {
+            Dimension size = super.getPreferredSize();
+            return "".equals(getText()) ? new Dimension(size.height, size.height) : size;
+        }
+    }
+
+    private JPanel createStatusStrip() {
+        inlineStatus.setBorder(JBUI.Borders.empty(4, 8));
+        generateProjectDocsButton.setVisible(false);
+        generateProjectDocsButton.addActionListener(event -> ProjectDocumentExportAction.generateProject(project));
+        searchProjectDocsButton.setVisible(false);
+        searchProjectDocsButton.addActionListener(event -> showProjectSearch());
+        initSearchFilter();
+        JPanel actions = new JPanel(new BorderLayout());
+        actions.add(generateProjectDocsButton, BorderLayout.WEST);
+        actions.add(searchProjectDocsButton, BorderLayout.EAST);
+        actions.add(searchFilter, BorderLayout.CENTER);
+        actions.setBorder(JBUI.Borders.emptyRight(4));
+        var layout = new BorderLayout(JBUI.scale(8), 0);
+        JPanel strip = new JPanel(layout) {
+            private boolean stacked;
+
+            @Override
+            public void doLayout() {
+                if (getWidth() > 0) {
+                    int space = getWidth() - JBUI.scale(4);
+                    if (searchFilter.isVisible()) space -= searchFilter.getPreferredSize().width;
+                    if (generateProjectDocsButton.isVisible()) {
+                        int reserve = searchProjectDocsButton.isVisible() ? searchProjectDocsButton.iconWidth() : 0;
+                        space -= generateProjectDocsButton.fit(space - reserve);
+                    }
+                    if (searchProjectDocsButton.isVisible()) space -= searchProjectDocsButton.fit(space);
+                    // Keep the status readable even when Update and the filter are both present.
+                    boolean wrap = inlineStatus.isVisible() && space < JBUI.scale(92);
+                    if (stacked != wrap) {
+                        stacked = wrap;
+                        layout.removeLayoutComponent(actions);
+                        layout.addLayoutComponent(actions, wrap ? BorderLayout.SOUTH : BorderLayout.EAST);
+                        revalidate();
+                    }
+                }
+                super.doLayout();
+            }
+        };
+        strip.add(inlineStatus, BorderLayout.CENTER);
+        strip.add(actions, BorderLayout.EAST);
+        return strip;
     }
 
     private record SearchFilter(String label, String framework, String method) {
@@ -416,16 +500,16 @@ public class DocViewWindowPanel extends SimpleToolWindowPanel implements Disposa
         // Keep Escape scoped to the focusable search controls.
         KeyStroke escape = KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0);
         for (JComponent control : List.of(editor, searchResults, searchFilter, backToCatalogButton,
-                nextPageButton, openSelectedButton, resetSearchButton, clearModuleButton)) {
+                nextPageButton, compareSelectedButton, openSelectedButton, resetSearchButton, clearModuleButton)) {
             control.getInputMap(JComponent.WHEN_FOCUSED).put(escape, "back-to-catalog");
             control.getActionMap().put("back-to-catalog", back);
         }
 
-        openSelectedButton.setText(DocViewBundle.message("project.library.open.markdown"));
-        openSelectedButton.setIcon(AllIcons.FileTypes.Markdown);
+        compareSelectedButton.addActionListener(event -> readSelectedMarkdown(MarkdownAction.COMPARE));
         openSelectedButton.addActionListener(event -> openSelectedMarkdown());
-        nextPageButton.setText(DocViewBundle.message("project.library.search.more"));
         nextPageButton.addActionListener(event -> searchDocuments(nextPageButton, false));
+        selectedActions.add(compareSelectedButton, BorderLayout.WEST);
+        selectedActions.add(openSelectedButton, BorderLayout.EAST);
         card.add(searchActions, BorderLayout.SOUTH);
         updateSearchControls(false);
         return card;
@@ -533,8 +617,7 @@ public class DocViewWindowPanel extends SimpleToolWindowPanel implements Disposa
     }
 
     CompletableFuture<?> requestEditorOpen(VirtualFile file) {
-        return FileEditorManager.getInstance(project).requestOpenFile(file,
-                FileEditorOpenRequest.withFocus(true).withSelectAsCurrent(true));
+        return FileEditorOpenSupport.openFocused(project, file);
     }
 
     private void openVerifiedFile(VirtualFile file, long request, String relativePath,
@@ -595,7 +678,7 @@ public class DocViewWindowPanel extends SimpleToolWindowPanel implements Disposa
         searchScroll.setVisible(!offerReset);
         showSearchControl(searchBody, noMatches, BorderLayout.NORTH, offerReset);
         showSearchControl(searchActions, nextPageButton, BorderLayout.WEST, !offerReset && searchCursor != null);
-        showSearchControl(searchActions, openSelectedButton, BorderLayout.EAST, !offerReset);
+        showSearchControl(searchActions, selectedActions, BorderLayout.EAST, !offerReset);
     }
 
     // Hidden Swing controls can still be announced by native accessibility clients.
@@ -747,6 +830,8 @@ public class DocViewWindowPanel extends SimpleToolWindowPanel implements Disposa
         var group = new DefaultActionGroup();
         var entry = row.entry();
         addResultAction(group, row, "project.library.open.markdown", AllIcons.FileTypes.Markdown, this::openSelectedMarkdown);
+        addResultAction(group, row, "search.compare.action", AllIcons.Actions.Diff,
+                () -> readSelectedMarkdown(MarkdownAction.COMPARE));
         addResultAction(group, row, "search.source", AllIcons.Actions.EditSource, () -> useSource(row, false));
         if ("spring".equals(entry.framework()) || "feign".equals(entry.framework())) {
             addResultAction(group, row, "search.http", AllIcons.FileTypes.Http, () -> useSource(row, true));
@@ -758,7 +843,7 @@ public class DocViewWindowPanel extends SimpleToolWindowPanel implements Disposa
                 copyText(entry.httpPath());
             });
         }
-        addResultAction(group, row, "search.copy.markdown", AllIcons.Actions.Copy, () -> readSelectedMarkdown(true));
+        addResultAction(group, row, "search.copy.markdown", AllIcons.Actions.Copy, () -> readSelectedMarkdown(MarkdownAction.COPY));
         if (searchModule == null) {
             group.addSeparator();
             addResultAction(group, row, "search.module.only", AllIcons.Nodes.Module, () -> filterByModule(entry.identity().module()));
@@ -804,10 +889,12 @@ public class DocViewWindowPanel extends SimpleToolWindowPanel implements Disposa
     }
 
     private void openSelectedMarkdown() {
-        readSelectedMarkdown(false);
+        readSelectedMarkdown(MarkdownAction.OPEN);
     }
 
-    private void readSelectedMarkdown(boolean copy) {
+    private enum MarkdownAction { OPEN, COPY, COMPARE }
+
+    private void readSelectedMarkdown(MarkdownAction action) {
         if (!isUsable() || !searchResults.isEnabled() || !hasCurrentRows()) return;
         Row selected = searchResults.getSelectedValue();
         String expectedSnapshot = searchSnapshotId;
@@ -815,19 +902,47 @@ public class DocViewWindowPanel extends SimpleToolWindowPanel implements Disposa
             updateProjectStatusDetail(DocViewBundle.message("project.library.search.select.result"));
             return;
         }
+        if (action == MarkdownAction.COMPARE && DumbService.isDumb(project)) {
+            beginRowAction(DocViewBundle.message("search.source.indexing"));
+            return;
+        }
         String apiId = selected.entry().apiId();
-        long request = beginRowAction(DocViewBundle.message(
-                copy ? "search.copy.markdown" : "project.library.open.pending"));
-        ProgressManager.getInstance().run(new Task.Backgroundable(project,
-                DocViewBundle.message(copy ? "search.copy.markdown" : "task.project.docs.open"), true) {
+        String label = DocViewBundle.message(switch (action) {
+            case OPEN -> "task.project.docs.open";
+            case COPY -> "search.copy.markdown";
+            case COMPARE -> "search.compare.action";
+        });
+        long request = beginRowAction(action == MarkdownAction.OPEN
+                ? DocViewBundle.message("project.library.open.pending") : label);
+        ProgressManager.getInstance().run(new Task.Backgroundable(project, label, true) {
             private ProjectDocumentMarkdownResult result;
+            private ProjectSearchComparison comparison;
+            private long inputEpoch;
             private VirtualFile file;
 
             @Override
             public void run(@NotNull ProgressIndicator indicator) {
                 if (!registerDocumentAction(request, indicator)) return;
-                result = ProjectDocumentIndexService.getInstance(project).getMarkdown(apiId, expectedSnapshot, indicator);
-                if (copy) return;
+                var index = ProjectDocumentIndexService.getInstance(project);
+                if (action == MarkdownAction.COMPARE) {
+                    String current = ReadAction.nonBlocking(() -> {
+                                inputEpoch = index.captureInputEpoch();
+                                var method = ProjectSearchSource.resolve(project, selected.entry());
+                                return ProjectSearchSource.markdown(method);
+                            })
+                            .withDocumentsCommitted(project).expireWith(DocViewWindowPanel.this)
+                            .expireWhen(() -> !isCurrentDocumentAction(request))
+                            .wrapProgress(indicator).executeSynchronously();
+                    indicator.checkCanceled();
+                    // Recheck the selected snapshot after waiting for PSI and rendering. The page
+                    // can change outside this IDE without advancing the project's input epoch.
+                    var verified = index.getMarkdown(apiId, expectedSnapshot, indicator);
+                    String snapshot = ProjectSearchComparison.snapshot(project, selected.entry(), verified);
+                    if (current != null) comparison = new ProjectSearchComparison(snapshot, current);
+                    return;
+                }
+                result = index.getMarkdown(apiId, expectedSnapshot, indicator);
+                if (action == MarkdownAction.COPY) return;
                 file = findVerifiedFile(result.relativePath());
                 if (file == null) {
                     throw new ProjectDocumentQueryException(ProjectDocumentQueryException.Code.IO_ERROR,
@@ -842,8 +957,24 @@ public class DocViewWindowPanel extends SimpleToolWindowPanel implements Disposa
                 documentActionIndicator = null;
                 if (selected != searchResults.getSelectedValue()) {
                     updateProjectStatusDetail("");
-                } else if (copy) {
+                } else if (action == MarkdownAction.COPY) {
                     copyText(result.markdown());
+                } else if (action == MarkdownAction.COMPARE) {
+                    if (DumbService.isDumb(project)) {
+                        updateProjectStatusDetail(DocViewBundle.message("search.source.indexing"));
+                    } else if (comparison == null
+                            || !ProjectDocumentIndexService.getInstance(project).isInputEpochCurrent(inputEpoch)) {
+                        updateProjectStatusDetail(DocViewBundle.message("search.compare.unavailable"));
+                    } else if (comparison.snapshot().equals(comparison.current())) {
+                        String full = DocViewBundle.message("search.compare.same");
+                        projectStatusDetail = new ProjectStatusText(full, full,
+                                DocViewBundle.message("search.compare.same.short"), inputEpoch);
+                        renderInlineStatus();
+                    } else {
+                        updateProjectStatusDetail("");
+                        var diff = comparison.request(project, selected.entry().identity().fullSignature());
+                        if (isCurrentDocumentAction(request)) showComparison(diff);
+                    }
                 } else {
                     openVerifiedFile(file, request, result.relativePath(), null);
                 }
@@ -853,8 +984,12 @@ public class DocViewWindowPanel extends SimpleToolWindowPanel implements Disposa
             public void onCancel() {
                 if (isCurrentDocumentAction(request)) {
                     documentActionIndicator = null;
-                    showQueryError(new ProjectDocumentQueryException(ProjectDocumentQueryException.Code.CANCELLED,
-                            "Opening API Markdown was cancelled"));
+                    if (action == MarkdownAction.COMPARE) {
+                        updateProjectStatusDetail(DocViewBundle.message("search.compare.cancelled"));
+                    } else {
+                        showQueryError(new ProjectDocumentQueryException(ProjectDocumentQueryException.Code.CANCELLED,
+                                "Opening API Markdown was cancelled"));
+                    }
                 }
             }
 
@@ -862,10 +997,21 @@ public class DocViewWindowPanel extends SimpleToolWindowPanel implements Disposa
             public void onThrowable(@NotNull Throwable error) {
                 if (isCurrentDocumentAction(request)) {
                     documentActionIndicator = null;
-                    showQueryError(error);
+                    if (action != MarkdownAction.COMPARE) {
+                        showQueryError(error);
+                    } else if (error instanceof ProjectDocumentQueryException) {
+                        updateProjectStatusDetail(queryErrorMessage(error));
+                    } else {
+                        updateProjectStatusDetail(DocViewBundle.message(DumbService.isDumb(project)
+                                ? "search.source.indexing" : "search.compare.unavailable"));
+                    }
                 }
             }
         });
+    }
+
+    void showComparison(SimpleDiffRequest request) {
+        DiffManager.getInstance().showDiff(project, request);
     }
 
     private VirtualFile findVerifiedFile(String relativePath) {
@@ -1036,11 +1182,9 @@ public class DocViewWindowPanel extends SimpleToolWindowPanel implements Disposa
         boolean stale = status.indexState() == ProjectDocumentIndexStatus.IndexState.READY
                 && status.freshness() == ProjectDocumentIndexStatus.Freshness.STALE;
         generateProjectDocsButton.setVisible(notGenerated || stale);
-        generateProjectDocsButton.setText(DocViewBundle.message(stale ? "search.update" : "project.library.generate.short"));
-        String generateLabel = DocViewBundle.message(stale
-                ? "action.liuzhihang.doc.tool.window.toolbar.action.project.export.text" : "project.library.generate");
-        generateProjectDocsButton.setToolTipText(generateLabel);
-        generateProjectDocsButton.getAccessibleContext().setAccessibleName(generateLabel);
+        generateProjectDocsButton.describe(DocViewBundle.message(stale ? "search.update" : "project.library.generate.short"),
+                DocViewBundle.message(stale ? "action.liuzhihang.doc.tool.window.toolbar.action.project.export.text"
+                        : "project.library.generate"));
         String base = switch (status.indexState()) {
             case NOT_GENERATED -> DocViewBundle.message("project.library.status.not.generated");
             case UNSUPPORTED_SCHEMA -> DocViewBundle.message("project.library.status.unsupported");
@@ -1167,7 +1311,11 @@ public class DocViewWindowPanel extends SimpleToolWindowPanel implements Disposa
         return Stream.of(parts).filter(part -> !part.isBlank()).distinct().collect(Collectors.joining(" · "));
     }
 
-    private record ProjectStatusText(String full, String catalog, String search) {
+    private record ProjectStatusText(String full, String catalog, String search, long comparisonEpoch) {
+        private ProjectStatusText(String full, String catalog, String search) {
+            this(full, catalog, search, -1);
+        }
+
         private ProjectStatusText(String text) {
             this(text, text, text);
         }
@@ -1176,7 +1324,9 @@ public class DocViewWindowPanel extends SimpleToolWindowPanel implements Disposa
     private void updateSearchSelectionState() {
         if (openSelectedButton == null) return;
         searchResults.setEnabled(hasCurrentRows());
-        openSelectedButton.setEnabled(isUsable() && searchResults.getSelectedValue() != null && hasCurrentRows());
+        boolean selected = isUsable() && searchResults.isEnabled() && searchResults.getSelectedValue() != null;
+        compareSelectedButton.setEnabled(selected);
+        openSelectedButton.setEnabled(selected);
         nextPageButton.setEnabled(isUsable() && searchCursor != null);
     }
 

@@ -145,7 +145,7 @@ public final class GenerationPerformanceBaselineTest extends LightJavaCodeInsigh
     public void testLateOldEpochCacheWriteCannotRestoreAnExpiredSnapshot() {
         DtoSchemaCacheService cacheService = DtoSchemaCacheService.getInstance(getProject());
         cacheService.clear();
-        DtoSchemaCacheService.DtoSchemaCacheKey oldKey = cacheService.key("response", "performance.cache.Late");
+        DtoSchemaCacheService.DtoSchemaCacheKey oldKey = cacheService.key(getModule(), "response", "performance.cache.Late");
         Body oldSnapshot = new Body();
         oldSnapshot.setName("old");
         cacheService.putBody(oldKey, oldSnapshot);
@@ -157,7 +157,7 @@ public final class GenerationPerformanceBaselineTest extends LightJavaCodeInsigh
                     private String marker;
                 }
                 """);
-        DtoSchemaCacheService.DtoSchemaCacheKey currentKey = cacheService.key("response", "performance.cache.Late");
+        DtoSchemaCacheService.DtoSchemaCacheKey currentKey = cacheService.key(getModule(), "response", "performance.cache.Late");
         Body currentSnapshot = new Body();
         currentSnapshot.setName("current");
         cacheService.putBody(currentKey, currentSnapshot);

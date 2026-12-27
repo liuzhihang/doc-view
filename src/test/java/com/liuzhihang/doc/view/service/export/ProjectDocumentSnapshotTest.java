@@ -117,6 +117,8 @@ public final class ProjectDocumentSnapshotTest extends LightJavaCodeInsightFixtu
                         .createSnapshot(new EmptyProgressIndicator()));
 
         assertEquals(4, defaultSnapshot.pages().size());
+        assertFalse(defaultSnapshot.skipped().items().stream()
+                .anyMatch(item -> "projectdocs.plain.MappedContract".equals(item.className())));
         ProjectDocumentPage spring = page(defaultSnapshot, "projectdocs.spring.UserController", "findUser", List.of("java.lang.String"));
         ProjectDocumentPage feign = page(defaultSnapshot, "projectdocs.feign.UserClient", "fetchUsers", List.of());
         ProjectDocumentPage dubboString = page(defaultSnapshot, "projectdocs.dubbo.UserService", "lookup", List.of("java.lang.String"));
@@ -153,6 +155,32 @@ public final class ProjectDocumentSnapshotTest extends LightJavaCodeInsightFixtu
         assertEquals("DUBBO", dubboPage(withNormalInterfaces).framework());
         assertNull("Annotation types are not API interfaces",
                 page(withNormalInterfaces, "projectdocs.plain.Marker", "value", List.of()));
+    }
+
+    public void testNonLocalCandidateReportsOnlyDocumentedMethodsWithoutExposingItsPath() {
+        Settings.getInstance(getProject()).setIncludeNormalInterface(false);
+        // A reused light project may still index unrelated files removed by a previous fixture.
+        var before = ReadAction.computeBlocking(() -> ProjectDocumentSnapshotService.getInstance(getProject())
+                .createSnapshot(new EmptyProgressIndicator()));
+        myFixture.addClass("""
+                package external;
+                @org.springframework.web.bind.annotation.RestController
+                public class ExternalController {
+                    @org.springframework.web.bind.annotation.GetMapping("/external")
+                    public String find() { return "private body"; }
+                    private void helper() {}
+                }
+                """);
+        IndexingTestUtil.waitUntilIndexesAreReady(getProject());
+
+        var snapshot = ReadAction.computeBlocking(() -> ProjectDocumentSnapshotService.getInstance(getProject())
+                .createSnapshot(new EmptyProgressIndicator()));
+
+        assertEquals(4, snapshot.pages().size());
+        assertEquals(before.skippedCount() + 1, snapshot.skippedCount());
+        var added = snapshot.skipped().items().stream().filter(item -> !before.skipped().items().contains(item)).toList();
+        assertEquals(List.of(new ProjectDocumentSkips.Item(ProjectDocumentSkips.Reason.SOURCE,
+                getModule().getName(), "external.ExternalController", "find", null, null)), added);
     }
 
     public void testCanceledSnapshotStopsBeforeReturningPartialPages() {

@@ -9,8 +9,12 @@ import com.intellij.psi.PsiClass;
 import com.intellij.psi.PsiJavaFile;
 import com.intellij.psi.PsiManager;
 import com.intellij.psi.PsiMethod;
+import com.liuzhihang.doc.view.dto.DocViewData;
+import com.liuzhihang.doc.view.service.DocViewService;
 import com.liuzhihang.doc.view.service.document.ProjectDocumentData.EntryData;
 import com.liuzhihang.doc.view.service.document.ProjectDocumentData.IdentityData;
+import com.liuzhihang.doc.view.service.export.ProjectDocumentExporter;
+import com.liuzhihang.doc.view.utils.DocViewUtils;
 import org.jetbrains.annotations.Nullable;
 
 import java.io.IOException;
@@ -33,13 +37,27 @@ final class ProjectSearchSource {
                 ? match(javaFile, entry.identity()) : null;
     }
 
+    static @Nullable String markdown(@Nullable PsiMethod method) {
+        ProgressManager.checkCanceled();
+        if (method == null || !method.isValid() || DumbService.isDumb(method.getProject())) return null;
+        PsiClass owner = method.getContainingClass();
+        if (!DocViewUtils.isDocViewClass(owner) || !DocViewUtils.isDocViewMethod(method)) return null;
+        Project project = method.getProject();
+        var doc = DocViewService.getInstance(project, owner).buildClassMethodDoc(owner, method);
+        ProgressManager.checkCanceled();
+        return ProjectDocumentExporter.pageMarkdown(DocViewData.markdownText(project, doc));
+    }
+
     static @Nullable Path sourcePath(Path base, String relative) {
         try {
             Path root = base.toRealPath();
             Path path = Path.of(relative);
             if (path.isAbsolute() || !path.normalize().equals(path) || path.startsWith("..")) return null;
-            Path source = root.resolve(path);
-            return source.startsWith(root) && source.equals(source.toRealPath()) ? source : null;
+            // The IDE indexes the project's original path (e.g. /var on macOS). Only the
+            // project root may be aliased. Reject any redirect within the selected source path.
+            Path source = base.resolve(path);
+            Path expected = root.resolve(path);
+            return expected.startsWith(root) && expected.equals(source.toRealPath()) ? source : null;
         } catch (IOException | InvalidPathException ignored) {
             return null;
         }

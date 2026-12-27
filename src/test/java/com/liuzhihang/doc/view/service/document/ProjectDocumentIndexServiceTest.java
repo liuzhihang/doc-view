@@ -46,6 +46,7 @@ import com.liuzhihang.doc.view.testsupport.LocalProjectJavaSources;
 import com.liuzhihang.doc.view.utils.SpringPsiUtils;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.lang.reflect.Field;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
@@ -96,6 +97,88 @@ public final class ProjectDocumentIndexServiceTest extends LightJavaCodeInsightF
         } finally {
             super.tearDown();
         }
+    }
+
+    public void testReviewRequiresBothIndexesToBeAbsentForFirstGeneration() throws Exception {
+        assertNull(background(() -> service.visitForReview(indicator(), (page, detail) -> fail())));
+        assertFalse(Files.exists(documentRoot));
+        var index = writeStore(List.of(api("core", "src/A.java", "A", "one", "One", "First", "/one")));
+        service.installCommittedIndex(index, service.captureInputEpoch());
+        var json = documentRoot.resolve("index.json");
+        var markdown = documentRoot.resolve("index.md");
+        Files.delete(json);
+        assertEquals(ProjectDocumentQueryException.Code.INDEX_INCONSISTENT, queryFailure(() ->
+                background(() -> service.visitForReview(indicator(), (page, detail) -> fail()))).code());
+        Files.delete(markdown);
+        assertNull(background(() -> service.visitForReview(indicator(), (page, detail) -> fail())));
+        assertTrue(Files.isRegularFile(documentRoot.resolve(index.entries().getFirst().markdown().path())));
+        Files.writeString(json, "{}");
+        assertEquals(ProjectDocumentQueryException.Code.INDEX_INVALID, queryFailure(() ->
+                background(() -> service.visitForReview(indicator(), (page, detail) -> fail()))).code());
+        Files.write(json, futureSchemaIndex());
+        assertEquals(ProjectDocumentQueryException.Code.UNSUPPORTED_SCHEMA, queryFailure(() ->
+                background(() -> service.visitForReview(indicator(), (page, detail) -> fail()))).code());
+    }
+
+    public void testReviewVisitsCompleteStoreInOrderWithoutPublishingOrUsingSearchTimeout() throws Exception {
+        var index = writeStore(List.of(api("web", "src/B.java", "B", "two", "Two", "Second", "/two"),
+                api("core", "src/A.java", "A", "one", "One", "First", "/one")));
+        var entries = new ArrayList<EntryData>();
+        var status = background(() -> service.status(indicator()));
+        assertEquals(index, background(() -> service.visitForReview(timeoutIndicator(), (page, detail) -> {
+            assertEquals(index.snapshotId(), page.snapshotId());
+            assertEquals(page.snapshotId(), detail.snapshotId());
+            assertEquals(page.summary(), detail.summary());
+            assertEquals(page.summary().apiId(), detail.detail().apiId());
+            assertTrue(page.markdown().contains(detail.detail().description()));
+            entries.add(page.summary());
+        })));
+        assertEquals(index.entries(), entries);
+        assertEquals(status, background(() -> service.status(indicator())));
+        assertFalse(Files.exists(documentRoot.resolve(".doc-view.lock")));
+        var empty = writeStore(List.of());
+        assertEquals(empty, background(() -> service.visitForReview(indicator(), (page, detail) -> fail())));
+    }
+
+    public void testReviewRejectsMissingChangedAndSymlinkedResourcesBeforeDelivery() throws Exception {
+        var index = writeStore(List.of(api("core", "src/A.java", "A", "one", "One", "First", "/one")));
+        var item = index.entries().getFirst();
+        for (String relative : List.of("index.md", item.markdown().path(), item.detail().path(), "index.json")) {
+            var target = documentRoot.resolve(relative);
+            var original = Files.readAllBytes(target);
+            Files.delete(target);
+            var code = relative.equals("index.json") ? ProjectDocumentQueryException.Code.INDEX_INVALID
+                    : ProjectDocumentQueryException.Code.INDEX_INCONSISTENT;
+            assertEquals(relative, ProjectDocumentQueryException.Code.INDEX_INCONSISTENT, queryFailure(() ->
+                    background(() -> service.visitForReview(indicator(), (page, detail) -> fail()))).code());
+            Files.writeString(target, "edited");
+            assertEquals(relative, code, queryFailure(() ->
+                    background(() -> service.visitForReview(indicator(), (page, detail) -> fail()))).code());
+            Path other = Files.write(documentRoot.resolve("same-bytes"), original);
+            Files.delete(target);
+            Files.createSymbolicLink(target, other);
+            assertEquals(relative, code, queryFailure(() ->
+                    background(() -> service.visitForReview(indicator(), (page, detail) -> fail()))).code());
+            Files.delete(target);
+            Files.write(target, original);
+        }
+    }
+
+    public void testReviewChecksCancellationAndRevalidatesIndexAfterLastCallback() throws Exception {
+        var replacement = ProjectDocumentFormat.writeIndex(writeStore(List.of()));
+        var index = writeStore(List.of(api("core", "src/A.java", "A", "one", "One", "First", "/one")));
+        var cancelled = indicator();
+        assertEquals(ProjectDocumentQueryException.Code.CANCELLED, queryFailure(() ->
+                background(() -> service.visitForReview(cancelled, (page, detail) -> cancelled.cancel()))).code());
+        assertEquals(ProjectDocumentQueryException.Code.SNAPSHOT_CHANGED, queryFailure(() ->
+                background(() -> service.visitForReview(indicator(), (page, detail) -> {
+                    assertEquals(index.snapshotId(), page.snapshotId());
+                    try {
+                        Files.write(documentRoot.resolve("index.json"), replacement);
+                    } catch (IOException failure) {
+                        throw new UncheckedIOException(failure);
+                    }
+                }))).code());
     }
 
     public void testSearchNormalizesTermsAndCursorBindsQueryAndSnapshot() throws Exception {

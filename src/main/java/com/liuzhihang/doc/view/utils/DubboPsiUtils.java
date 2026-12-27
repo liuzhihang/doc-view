@@ -16,12 +16,14 @@ import com.intellij.psi.util.InheritanceUtil;
 import com.intellij.psi.util.PsiTreeUtil;
 import com.intellij.psi.util.PsiTypesUtil;
 import com.intellij.psi.util.PsiUtil;
+import com.intellij.psi.xml.XmlTag;
 import com.liuzhihang.doc.view.constant.DubboConstant;
 import com.liuzhihang.doc.view.constant.FieldTypeConstant;
 import com.liuzhihang.doc.view.dom.DubboXmlPsi;
 import com.liuzhihang.doc.view.dto.Body;
 import org.apache.commons.lang3.StringUtils;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.*;
 import java.util.stream.Collectors;
@@ -65,15 +67,16 @@ public class DubboPsiUtils {
             return false;
         }
 
-        boolean[] declared = {false};
-        DubboXmlPsi.processServiceTags(project, GlobalSearchScope.allScope(project), serviceTag -> {
-            if (qualifiedName.equals(DubboXmlPsi.getInterfaceName(serviceTag))) {
-                declared[0] = true;
-                return false;
-            }
-            return true;
-        });
-        return declared[0];
+        return !DubboXmlPsi.processServiceTags(project, GlobalSearchScope.projectScope(project), serviceTag ->
+                !qualifiedName.equals(DubboXmlPsi.getInterfaceName(serviceTag))
+                        || !psiClass.equals(resolveServiceInterface(serviceTag, qualifiedName)));
+    }
+
+    private static @Nullable PsiClass resolveServiceInterface(XmlTag serviceTag, String qualifiedName) {
+        Module declarationModule = ModuleUtilCore.findModuleForPsiElement(serviceTag);
+        if (declarationModule == null || declarationModule.isDisposed()) return null;
+        var scope = GlobalSearchScope.moduleWithDependenciesAndLibrariesScope(declarationModule);
+        return JavaPsiFacade.getInstance(serviceTag.getProject()).findClass(qualifiedName, scope);
     }
 
     /**
@@ -138,17 +141,11 @@ public class DubboPsiUtils {
         // in a provider module. Resolve each FQN using only that declaring module's
         // dependencies, then add it to the catalog belonging to the interface source module.
         DubboXmlPsi.processServiceTags(project, projectScope, serviceTag -> {
-            Module declarationModule = ModuleUtilCore.findModuleForPsiElement(serviceTag);
-            if (declarationModule == null || declarationModule.isDisposed()) {
-                return true;
-            }
-            GlobalSearchScope declarationScope = GlobalSearchScope.moduleWithDependenciesAndLibrariesScope(declarationModule);
             String qualifiedName = DubboXmlPsi.getInterfaceName(serviceTag);
             if (qualifiedName == null || qualifiedName.isBlank()) {
                 return true;
             }
-            PsiClass serviceInterface = JavaPsiFacade.getInstance(project)
-                    .findClass(qualifiedName, declarationScope);
+            PsiClass serviceInterface = resolveServiceInterface(serviceTag, qualifiedName);
             if (serviceInterface != null) {
                 addIfOwnedInterface(serviceInterface, module, interfaces);
             }

@@ -22,6 +22,6 @@ public final class ProjectDocumentFixtures {
     }
 
     public static ProjectDocumentSnapshot snapshot(List<ProjectDocumentPage> pages) {
-        return new ProjectDocumentSnapshot(pages, 0, "1.4.0", "f".repeat(64), false);
+        return new ProjectDocumentSnapshot(pages, ProjectDocumentSkips.EMPTY, "1.4.0", "f".repeat(64), false);
     }
 }

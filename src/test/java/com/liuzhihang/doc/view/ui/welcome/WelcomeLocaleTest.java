@@ -62,6 +62,14 @@ public final class WelcomeLocaleTest extends TestCase {
             }
             assertTrue(english.contains("new path"));
             assertTrue(chinese.contains("新路径"));
+            assertTrue(english.contains("Review Project Changes"));
+            assertTrue(chinese.contains("查看接口变更"));
+            assertTrue(english.contains("Compare with Current Source"));
+            assertTrue(chinese.contains("与当前源码对比"));
+            assertTrue(english.contains("Doc Editor") && chinese.contains("参数编辑器"));
+            assertTrue(english.contains("Refresh Preview") && chinese.contains("刷新预览"));
+            assertTrue(english.contains("unsaved") && chinese.contains("未保存"));
+            assertTrue(english.contains("cancel") && chinese.contains("取消"));
         }
     }
 

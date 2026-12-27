@@ -2,7 +2,9 @@ package com.liuzhihang.doc.view.service;
 
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.progress.ProcessCanceledException;
+import com.intellij.openapi.progress.ProgressIndicator;
 import com.intellij.openapi.progress.ProgressManager;
+import com.intellij.openapi.progress.Task;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.ui.Messages;
 import com.liuzhihang.doc.view.DocViewBundle;
@@ -13,7 +15,6 @@ import com.liuzhihang.doc.view.service.impl.YApiServiceImpl;
 import com.liuzhihang.doc.view.service.impl.YuQueServiceImpl;
 import com.liuzhihang.doc.view.notification.DocViewNotification;
 import com.liuzhihang.doc.view.ui.UploadResultsDialog;
-import com.liuzhihang.doc.view.utils.DocViewBackgroundTasks;
 import org.jetbrains.annotations.NotNull;
 
 import java.util.HashSet;
@@ -77,25 +78,50 @@ public interface DocViewUploadService {
                 DocViewBundle.message("upload.confirm.title"), DocViewBundle.message("upload.confirm.action"),
                 Messages.getCancelButton(), Messages.getQuestionIcon()) != Messages.OK) return;
         if (project.isDisposed()) return;
-        DocViewBackgroundTasks.runTask(project, DocViewBundle.message("task.docview.upload"), true, indicator -> {
-            if (!target.current(project)) {
-                DocViewNotification.notifyWarn(project, DocViewBundle.message("upload.target.changed"));
-                return;
+        new Task.Backgroundable(project, DocViewBundle.message("task.docview.upload"), true) {
+            private UploadReport report;
+
+            @Override
+            public void run(@NotNull ProgressIndicator indicator) {
+                indicator.checkCanceled();
+                if (!target.current(project)) {
+                    DocViewNotification.notifyWarn(project, DocViewBundle.message("upload.target.changed"));
+                    return;
+                }
+                if (documents.size() > 1 && !service.checkBatch(project, documents)) return;
+                if (!service.checkSettings(project)) return;
+                report = UploadReport.run(project, service, documents, target, indicator);
+                indicator.checkCanceled();
             }
-            if (documents.size() > 1 && !service.checkBatch(project, documents)) return;
-            if (!service.checkSettings(project)) return;
-            UploadReport report = UploadReport.run(project, service, documents, target, indicator);
-            DocViewBackgroundTasks.invokeLater(project, () -> {
-                if (indicator.isCanceled()) return;
+
+            @Override
+            public void onCancel() {
+                if (project.isDisposed() || documents.size() == 1) return;
+                var rows = report == null ? UploadReport.pending(documents, target.platform()) : report.rows();
+                DocViewNotification.batchReceipt(project, target.platform(), new UploadReport(rows, true));
+            }
+
+            @Override
+            public void onSuccess() {
+                if (project.isDisposed() || report == null) return;
                 if (documents.size() == 1) {
                     showSingle(project, target.platform(), report.rows().getFirst().result());
-                } else if (report.count(UploadResult.Status.SUCCESS) == documents.size()) {
-                    DocViewNotification.batchSuccess(project, target.platform(), report);
-                } else if (new UploadResultsDialog(project, target.platform(), report).showAndGet()) {
+                    return;
+                }
+                DocViewNotification.batchReceipt(project, target.platform(), report);
+                if (!report.cancelled() && report.count(UploadResult.Status.SUCCESS) != documents.size()
+                        && new UploadResultsDialog(project, target.platform(), report, true).showAndGet()) {
                     start(service, project, report.failedDocuments(documents), target, true);
                 }
-            });
-        }, throwable -> DocViewNotification.notifyError(project, DocViewBundle.message("notify.integration.upload.error")));
+            }
+
+            @Override
+            public void onThrowable(@NotNull Throwable error) {
+                if (!project.isDisposed()) {
+                    DocViewNotification.notifyError(project, DocViewBundle.message("notify.integration.upload.error"));
+                }
+            }
+        }.queue();
     }
 
     private static void showSingle(Project project, UploadPlatform platform, UploadResult result) {

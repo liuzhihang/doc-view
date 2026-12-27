@@ -63,7 +63,8 @@ public final class DialogUtil extends DialogWrapper {
     static void showExportResult(Project project, Path directory, String counts, BatchMarkdownExportWriter.Result result) {
         var text = new StringBuilder(counts).append('\n').append(directory).append("\n\n");
         for (int i = 0; i < result.names().size(); i++) {
-            String key = i < result.written() ? "export.written" : i == result.failureIndex() ? "export.failed" : "export.skipped";
+            String key = i < result.written() ? "export.written" : i != result.failureIndex() ? "export.skipped"
+                    : result.unsaved() ? "export.unsaved" : "export.failed";
             text.append(DocViewBundle.message(key, result.names().get(i))).append('\n');
         }
         new DialogUtil(project, null, DocViewBundle.message("export.details"), text.toString(), false).show();

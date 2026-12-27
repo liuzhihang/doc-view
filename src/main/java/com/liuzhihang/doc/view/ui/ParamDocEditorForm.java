@@ -6,6 +6,15 @@ import com.intellij.openapi.actionSystem.*;
 import com.intellij.openapi.actionSystem.ex.TooltipDescriptionProvider;
 import com.intellij.openapi.actionSystem.toolbarLayout.ToolbarLayoutStrategy;
 import com.intellij.openapi.Disposable;
+import com.intellij.openapi.application.ApplicationManager;
+import com.intellij.openapi.application.ModalityState;
+import com.intellij.openapi.application.ReadAction;
+import com.intellij.openapi.progress.ProcessCanceledException;
+import com.intellij.openapi.progress.ProgressIndicator;
+import com.intellij.openapi.progress.Task;
+import com.intellij.openapi.project.DumbService;
+import com.intellij.openapi.util.Disposer;
+import com.intellij.openapi.util.SystemInfo;
 import com.intellij.openapi.editor.Editor;
 import com.intellij.openapi.ide.CopyPasteManager;
 import com.intellij.openapi.options.ShowSettingsUtil;
@@ -15,8 +24,12 @@ import com.intellij.openapi.ui.popup.ComponentPopupBuilder;
 import com.intellij.openapi.ui.popup.JBPopup;
 import com.intellij.openapi.ui.popup.JBPopupFactory;
 import com.intellij.psi.PsiClass;
+import com.intellij.psi.PsiDocumentManager;
+import com.intellij.psi.PsiField;
 import com.intellij.psi.PsiFile;
 import com.intellij.ui.WindowMoveListener;
+import com.intellij.ui.components.ActionLink;
+import com.intellij.ui.components.JBLabel;
 import com.intellij.ui.treeStructure.treetable.ListTreeTableModelOnColumns;
 import com.intellij.util.ui.JBUI;
 import com.liuzhihang.doc.view.DocViewBundle;
@@ -40,13 +53,15 @@ import javax.swing.*;
 import javax.swing.table.TableCellEditor;
 import javax.swing.tree.DefaultMutableTreeNode;
 import java.awt.*;
-import java.awt.datatransfer.Clipboard;
 import java.awt.datatransfer.StringSelection;
 import java.awt.event.ContainerAdapter;
 import java.awt.event.ContainerEvent;
 import java.awt.event.KeyEvent;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.IdentityHashMap;
+import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
@@ -63,7 +78,17 @@ public class ParamDocEditorForm {
 
     private ParamTreeTableView tableView;
     private List<DocViewParamData> paramDataList = List.of();
-    private long markdownCopyRequest;
+    private Map<PsiFile, Long> sourceVersions = Map.of();
+    private long outputRequest;
+    private volatile boolean closed;
+    private volatile ProgressIndicator loading;
+
+    private final JBLabel entityLabel = new JBLabel();
+    private final JBLabel draftSummary = new JBLabel();
+    private final ActionLink nextChange = new ActionLink();
+    private final ActionLink restoreField = new ActionLink();
+    private final JPanel draftActions = new JPanel(new FlowLayout(FlowLayout.LEADING, JBUI.scale(10), 0));
+    private final JButton retryLoad = new JButton(DocViewBundle.message("ui.preview.retry"), AllIcons.Actions.Refresh);
 
     private JPanel rootPanel;
     private JPanel headToolbarPanel;
@@ -141,6 +166,12 @@ public class ParamDocEditorForm {
                 .setCancelOnWindowDeactivation(false);
         configurePopupEscapeHandler(popupBuilder);
         popup = popupBuilder.createPopup();
+        Disposer.register(popup, () -> {
+            closed = true;
+            outputRequest++;
+            var active = loading;
+            if (active != null) active.cancel();
+        });
         registerTableFocusTransferActions(popup);
         popup.showCenteredInCurrentWindow(project);
 
@@ -170,6 +201,11 @@ public class ParamDocEditorForm {
 
 
     private void initUI() {
+        entityLabel.setText(entityName);
+        entityLabel.setIcon(AllIcons.Nodes.Class);
+        entityLabel.setBorder(JBUI.Borders.emptyLeft(8));
+        headToolbarPanel.add(entityLabel, BorderLayout.CENTER);
+        retryLoad.addActionListener(event -> initParamTable());
         rootPanel.setFocusCycleRoot(true);
         rootPanel.setFocusTraversalPolicy(new LayoutFocusTraversalPolicy());
         // 边框
@@ -264,6 +300,11 @@ public class ParamDocEditorForm {
 
         });
 
+        group.add(DumbAwareAction.create(DocViewBundle.message("param.editor.close"), AllIcons.Actions.Close,
+                event -> {
+                    if (isOpen()) popup.cancel();
+                }));
+
         ActionToolbar toolbar = ActionManager.getInstance()
                 .createActionToolbar("ParamDocParamEditorHeadToolbar", group, true);
         toolbar.setTargetComponent(headToolbarPanel);
@@ -327,55 +368,9 @@ public class ParamDocEditorForm {
 
         DefaultActionGroup rightGroup = new DefaultActionGroup();
 
-        rightGroup.add(new ActionWithTooltipDescription(DocViewBundle.message("action.copy.json"),
-                DocViewBundle.message("action.copy.json.description"), AllIcons.FileTypes.Json) {
-            @Override
-            public void actionPerformed(@NotNull AnActionEvent e) {
-
-                DocViewBackgroundTasks.runReadTask(
-                        project,
-                        DocViewBundle.message("task.docview.json"),
-                        true,
-                        indicator -> ParamPsiUtils.getFieldsAndDefaultValue(psiClass, null),
-                        fieldMap -> {
-                            String format = GsonFormatUtil.gsonFormat(fieldMap);
-                            StringSelection selection = new StringSelection(format);
-                            Clipboard clipboard = Toolkit.getDefaultToolkit().getSystemClipboard();
-                            clipboard.setContents(selection, selection);
-                            DocViewNotification.notifyInfo(project, DocViewBundle.message("param.copy.success", psiClass.getName()));
-                            popup.cancel();
-                        },
-                        throwable -> DocViewNotification.notifyError(project, throwable.getMessage())
-                );
-            }
-        });
-
-        rightGroup.add(createMarkdownCopyAction());
-
-        rightGroup.add(new ActionWithTooltipDescription(DocViewBundle.message("action.apply.source"),
-                DocViewBundle.message("action.apply.source.description"), AllIcons.Actions.Checked) {
-            @Override
-            public void actionPerformed(@NotNull AnActionEvent e) {
-
-                if (tableView == null) {
-                    DocViewNotification.notifyInfo(project, DocViewBundle.message("ui.docview.loading.retry"));
-                    return;
-                }
-
-                if (tableView.isEditing()) {
-                    tableView.getCellEditor().stopCellEditing();
-                }
-
-                try {
-                    DocViewUtils.writeComment(project, tableView.getModifiedMap());
-                } catch (DocViewException exception) {
-                    DocViewNotification.notifyError(project, exception.getMessage());
-                    return;
-                }
-                popup.cancel();
-            }
-        });
-
+        rightGroup.add(outputAction("action.copy.json", AllIcons.FileTypes.Json, false, () -> copy(true)));
+        rightGroup.add(outputAction("action.copy.markdown", AllIcons.FileTypes.Markdown, true, () -> copy(false)));
+        rightGroup.add(outputAction("action.apply.source", AllIcons.Actions.Checked, false, this::requestApply));
 
         // init toolbar
         ActionToolbar toolbar = ActionManager.getInstance()
@@ -391,51 +386,68 @@ public class ParamDocEditorForm {
     }
 
     private void initTailLeftToolbar() {
-
+        draftActions.add(draftSummary);
+        nextChange.setText(DocViewBundle.message("param.draft.next"));
+        nextChange.addActionListener(event -> {
+            if (commitCell()) tableView.selectNextChange();
+        });
+        restoreField.setText(DocViewBundle.message("param.draft.restore"));
+        restoreField.addActionListener(event -> {
+            if (commitCell()) tableView.restoreSelected();
+        });
+        tailToolbarPanel.add(draftActions, BorderLayout.CENTER);
     }
 
-    private AnAction createMarkdownCopyAction() {
-        return new ActionWithTooltipDescription(DocViewBundle.message("action.copy.markdown"),
-                DocViewBundle.message("action.copy.markdown.description"), AllIcons.FileTypes.Markdown) {
+    private void updateDraftActions() {
+        int count = tableView.getModifiedMap().size();
+        String hint = tableView.isEditingDescription()
+                ? DocViewBundle.message("param.draft.editing", SystemInfo.isMac ? "⌘" : "Ctrl+")
+                : DocViewBundle.message("param.draft.hint");
+        draftSummary.setText(count == 0 ? hint : DocViewBundle.message("param.draft.count", count));
+        draftSummary.setToolTipText(hint);
+        if (count > 0 && nextChange.getParent() == null) {
+            draftActions.add(nextChange);
+            draftActions.add(restoreField);
+        } else if (count == 0 && nextChange.getParent() != null) {
+            draftActions.remove(nextChange);
+            draftActions.remove(restoreField);
+        }
+        restoreField.setEnabled(tableView.canRestoreSelected());
+        draftActions.revalidate();
+        draftActions.repaint();
+    }
+
+    private boolean isOpen() {
+        return !closed && !project.isDisposed() && popup != null && !popup.isDisposed();
+    }
+
+    private boolean commitCell() {
+        if (!isOpen() || tableView == null) return false;
+        if (!tableView.isEditing()) return true;
+        var editor = tableView.getCellEditor();
+        return editor != null && editor.stopCellEditing();
+    }
+
+    private AnAction outputAction(String key, Icon icon, boolean dumbAware, Runnable perform) {
+        return new ActionWithTooltipDescription(DocViewBundle.message(key), DocViewBundle.message(key + ".description"), icon) {
+            private boolean available() {
+                return isOpen() && tableView != null && !paramDataList.isEmpty()
+                        && (dumbAware || !DumbService.isDumb(project));
+            }
+
             @Override
             public void actionPerformed(@NotNull AnActionEvent e) {
-                if (!isMarkdownCopyAvailable()) {
-                    return;
-                }
-                if (tableView.isEditing() && !tableView.getCellEditor().stopCellEditing()) {
-                    return;
-                }
-
-                // Capture editable values on EDT; rendering must not retain or dereference PSI.
-                List<DocViewParamData> snapshot = snapshotParamData(paramDataList);
-                boolean separate = Boolean.TRUE.equals(Settings.getInstance(project).getSeparateParam());
-                long request = ++markdownCopyRequest;
-                DocViewBackgroundTasks.runReadTask(project,
-                        DocViewBundle.message("task.docview.markdown"), true,
-                        indicator -> DocViewData.bodyMarkdown(snapshot, separate),
-                        markdown -> {
-                            if (request != markdownCopyRequest || !isMarkdownCopyAvailable() || markdown.isBlank()) {
-                                return;
-                            }
-                            CopyPasteManager.getInstance().setContents(new StringSelection(markdown));
-                            DocViewNotification.notifyInfo(project, DocViewBundle.message("notify.copy.success", entityName));
-                            popup.cancel();
-                        },
-                        throwable -> {
-                            if (request == markdownCopyRequest && isMarkdownCopyAvailable()) {
-                                DocViewNotification.notifyError(project, throwable.getMessage());
-                            }
-                        });
+                if (available() && commitCell()) perform.run();
             }
 
             @Override
             public void update(@NotNull AnActionEvent e) {
-                e.getPresentation().setEnabled(isMarkdownCopyAvailable());
+                e.getPresentation().setEnabled(available());
             }
 
             @Override
             public boolean isDumbAware() {
-                return true;
+                return dumbAware;
             }
 
             @Override
@@ -445,9 +457,63 @@ public class ParamDocEditorForm {
         };
     }
 
-    private boolean isMarkdownCopyAvailable() {
-        return !project.isDisposed() && popup != null && !popup.isDisposed()
-                && tableView != null && !paramDataList.isEmpty();
+    private void requestApply() {
+        long request = ++outputRequest;
+        // An accessibility action may reach the EDT outside a write-safe transaction.
+        ApplicationManager.getApplication().invokeLater(() -> {
+            if (request != outputRequest || !isOpen() || DumbService.isDumb(project)) return;
+            applyChanges();
+        }, ModalityState.nonModal(), project.getDisposed());
+    }
+
+    private void applyChanges() {
+        var edits = tableView.getModifiedMap();
+        var manager = PsiDocumentManager.getInstance(project);
+        for (var element : edits.keySet()) {
+            PsiFile file = element.isValid() ? element.getContainingFile() : null;
+            var document = file == null ? null : manager.getCachedDocument(file);
+            if (file == null || !Objects.equals(sourceVersions.get(file), file.getModificationStamp())
+                    || document != null && !manager.isCommitted(document)
+                    || !(element instanceof PsiField field)
+                    || !tableView.matchesOriginal(field, DocViewUtils.isRequired(field), DocViewUtils.fieldDesc(field))) {
+                DocViewNotification.notifyWarn(project, DocViewBundle.message("param.draft.stale"));
+                return;
+            }
+        }
+        try {
+            DocViewUtils.writeComment(project, edits);
+            popup.cancel();
+        } catch (DocViewException exception) {
+            DocViewNotification.notifyError(project, exception.getMessage());
+        }
+    }
+
+    private void copy(boolean json) {
+        long request = ++outputRequest;
+        // The Markdown copy owns a PSI-free snapshot of the draft, including the last cell edit.
+        var snapshot = json ? List.<DocViewParamData>of() : snapshotParamData(paramDataList);
+        boolean separate = Boolean.TRUE.equals(Settings.getInstance(project).getSeparateParam());
+        DocViewBackgroundTasks.runReadTask(project,
+                DocViewBundle.message(json ? "task.docview.json" : "task.docview.markdown"), true,
+                indicator -> {
+                    if (json) {
+                        if (!psiClass.isValid() || DumbService.isDumb(project)) throw new DocViewException();
+                        return GsonFormatUtil.gsonFormat(ParamPsiUtils.getFieldsAndDefaultValue(psiClass, null));
+                    }
+                    return DocViewData.bodyMarkdown(snapshot, separate);
+                },
+                text -> {
+                    if (request != outputRequest || !isOpen() || text.isBlank()) return;
+                    CopyPasteManager.getInstance().setContents(new StringSelection(text));
+                    DocViewNotification.notifyInfo(project,
+                            DocViewBundle.message(json ? "param.copy.success" : "notify.copy.success", entityName));
+                    popup.cancel();
+                },
+                failure -> {
+                    if (request == outputRequest && isOpen()) {
+                        DocViewNotification.notifyError(project, DocViewBundle.message("param.copy.failed"));
+                    }
+                });
     }
 
     private static List<DocViewParamData> snapshotParamData(List<DocViewParamData> source) {
@@ -474,51 +540,107 @@ public class ParamDocEditorForm {
     }
 
 
+    private record LoadedFields(List<DocViewParamData> rows, DefaultMutableTreeNode root, Map<PsiFile, Long> versions) {}
+
     private void initParamTable() {
+        if (closed || project.isDisposed()) return;
+        paramScrollPane.setViewportView(new JBLabel(DocViewBundle.message("task.docview.parameters"), SwingConstants.CENTER));
+        new Task.Backgroundable(project, DocViewBundle.message("task.docview.parameters"), true) {
+            private LoadedFields result;
 
-        paramScrollPane.setViewportView(new JLabel(
-                DocViewBundle.message("task.docview.parameters"), SwingConstants.CENTER));
+            @Override
+            public void run(@NotNull ProgressIndicator indicator) {
+                loading = indicator;
+                try {
+                    result = ReadAction.computeBlocking(() -> {
+                        indicator.checkCanceled();
+                        if (closed || project.isDisposed()) throw new ProcessCanceledException();
+                        if (!psiClass.isValid() || DumbService.isDumb(project)) throw new DocViewException();
+                        Body body = new Body();
+                        body.setQualifiedNameForClassType(psiClass.getQualifiedName());
+                        ParamPsiUtils.buildBodyList(psiClass, null, body);
+                        var rows = DocViewData.buildBodyDataList(body.getChildList());
+                        var root = new DefaultMutableTreeNode();
+                        Map<PsiFile, Long> versions = new IdentityHashMap<>();
+                        prepareNodes(root, rows, versions, indicator);
+                        return new LoadedFields(rows, root, versions);
+                    });
+                } finally {
+                    loading = null;
+                }
+            }
 
-        DocViewBackgroundTasks.runReadTask(
-                project,
-                DocViewBundle.message("task.docview.parameters"),
-                true,
-                indicator -> {
-                    Body rootBody = new Body();
-                    rootBody.setQualifiedNameForClassType(psiClass.getQualifiedName());
-                    ParamPsiUtils.buildBodyList(psiClass, null, rootBody);
-                    return DocViewData.buildBodyDataList(rootBody.getChildList());
-                },
-                this::applyParamTable,
-                throwable -> DocViewNotification.notifyError(project, throwable.getMessage())
-        );
+            @Override
+            public void onSuccess() {
+                if (closed || project.isDisposed()) return;
+                if (result.rows().isEmpty()) {
+                    paramScrollPane.setViewportView(new JBLabel(DocViewBundle.message("param.load.empty"), SwingConstants.CENTER));
+                    return;
+                }
+                applyParamTable(result);
+            }
+
+            @Override
+            public void onCancel() {
+                showRecovery("param.load.cancelled");
+            }
+
+            @Override
+            public void onThrowable(@NotNull Throwable error) {
+                showRecovery("param.load.failed");
+            }
+        }.queue();
     }
 
-    private void applyParamTable(@NotNull List<DocViewParamData> dataList) {
+    private void showRecovery(String key) {
+        if (closed || project.isDisposed()) return;
+        var panel = new JPanel(new GridBagLayout());
+        var group = Box.createVerticalBox();
+        var label = new JBLabel(DocViewBundle.message(key));
+        label.setAlignmentX(Component.CENTER_ALIGNMENT);
+        group.add(label);
+        group.add(Box.createVerticalStrut(JBUI.scale(8)));
+        retryLoad.setAlignmentX(Component.CENTER_ALIGNMENT);
+        group.add(retryLoad);
+        panel.add(group);
+        paramScrollPane.setViewportView(panel);
+    }
 
-        paramDataList = dataList;
-        DefaultMutableTreeNode root = new DefaultMutableTreeNode();
-
-        convertToTreeNode(root, dataList);
-
-        ListTreeTableModelOnColumns model = new ListTreeTableModelOnColumns(root, ParamTreeTableView.COLUMN_INFOS);
-
+    private void applyParamTable(LoadedFields loaded) {
+        paramDataList = loaded.rows();
+        sourceVersions = loaded.versions();
+        var model = new ListTreeTableModelOnColumns(loaded.root(), ParamTreeTableView.COLUMN_INFOS);
         tableView = new ParamTreeTableView(model);
-
+        tableView.getAccessibleContext().setAccessibleName(entityName);
+        tableView.addPropertyChangeListener(ParamTreeTableView.DRAFT_CHANGED, event -> {
+            outputRequest++;
+            updateDraftActions();
+        });
+        tableView.addPropertyChangeListener("tableCellEditor", event -> {
+            if (event.getNewValue() != null) outputRequest++;
+            updateDraftActions();
+        });
+        tableView.getSelectionModel().addListSelectionListener(event -> {
+            if (!event.getValueIsAdjusting()) restoreField.setEnabled(tableView.canRestoreSelected());
+        });
+        updateDraftActions();
         paramScrollPane.setViewportView(tableView);
     }
 
-    private void convertToTreeNode(DefaultMutableTreeNode root, List<DocViewParamData> paramDataList) {
-
-        for (DocViewParamData data : paramDataList) {
-            DefaultMutableTreeNode node = new DefaultMutableTreeNode(data);
-            root.add(node);
-
-            if (data.getChildList() != null && !data.getChildList().isEmpty()) {
-                convertToTreeNode(node, data.getChildList());
+    // Resolve writability once under read access. A structural or library row carries no write target.
+    private static void prepareNodes(DefaultMutableTreeNode root, List<DocViewParamData> rows,
+                                     Map<PsiFile, Long> versions, ProgressIndicator indicator) {
+        for (DocViewParamData data : rows) {
+            indicator.checkCanceled();
+            if (data.getPsiElement() instanceof PsiField field && DocViewUtils.isWritableField(field)) {
+                PsiFile file = field.getContainingFile();
+                versions.putIfAbsent(file, file.getModificationStamp());
+            } else {
+                data.setPsiElement(null);
             }
-
+            var node = new DefaultMutableTreeNode(data);
+            root.add(node);
+            if (data.getChildList() != null) prepareNodes(node, data.getChildList(), versions, indicator);
         }
     }
-
 }

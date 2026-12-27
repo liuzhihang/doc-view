@@ -56,6 +56,7 @@ public final class ShowDocServiceImpl implements DocViewUploadService {
         }
         IntegrationCredentialService.CredentialStatus credentials = IntegrationCredentialService.getInstance(project)
                 .readStatus(IntegrationCredentialService.Provider.SHOWDOC);
+        ProgressManager.checkCanceled();
         if (!credentials.apiKeyConfigured() || !credentials.apiTokenConfigured()) {
             // 说明没有配置 ShowDoc 上传地址, 跳转到配置页面
             showConfiguration(project);
@@ -65,7 +66,9 @@ public final class ShowDocServiceImpl implements DocViewUploadService {
     }
 
     private static void showConfiguration(Project project) {
+        var indicator = ProgressManager.getInstance().getProgressIndicator();
         DocViewBackgroundTasks.invokeLater(project, () -> {
+            if (indicator != null && indicator.isCanceled()) return;
             DocViewNotification.notifyError(project, DocViewBundle.message("notify.showdoc.info.settings"));
             ShowSettingsUtil.getInstance().showSettingsDialog(project, ShowDocSettingsConfigurable.class);
         });
@@ -98,7 +101,6 @@ public final class ShowDocServiceImpl implements DocViewUploadService {
 
             String showDocInterfaceUrl = target.url() + "/" + data.getItemId() + "/" + data.getPageId();
 
-            ProgressManager.checkCanceled();
             if (project.isDisposed()) throw new ProcessCanceledException();
             return UploadResult.success(showDocInterfaceUrl);
         } catch (Exception error) {

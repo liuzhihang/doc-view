@@ -45,6 +45,7 @@ import javax.swing.Action;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JList;
+import javax.swing.SwingUtilities;
 import javax.swing.JTree;
 import javax.swing.JViewport;
 import javax.swing.JPanel;
@@ -354,6 +355,7 @@ public final class ProjectDocumentLibraryUiStateTest extends LightJavaCodeInsigh
         assertNotNull("No matches should offer to clear all conditions", reset);
         EdtTestUtil.runInEdtAndWait(() -> {
             assertTrue(reset.isVisible());
+            assertNull(compareButton());
             assertNull(findButton(DocViewBundle.message("project.library.open.markdown")));
             assertNull(findButton(DocViewBundle.message("project.library.search.more")));
             String hint = DocViewBundle.message("project.library.search.adjust");
@@ -640,6 +642,97 @@ public final class ProjectDocumentLibraryUiStateTest extends LightJavaCodeInsigh
                 .equals(field.getAccessibleContext().getAccessibleName()));
     }
 
+    private JButton compareButton() {
+        return findComponent(panel, JButton.class, button -> DocViewBundle.message("search.compare.action")
+                .equals(button.getAccessibleContext().getAccessibleName()));
+    }
+
+    public void testCompareAndOpenStayReachableWithPaginationInANarrowToolWindow() throws Exception {
+        IndexFixture fixture = writeStore("compare action", 21);
+        indexService.installCommittedIndex(fixture.index(), indexService.captureInputEpoch());
+        EdtTestUtil.runInEdtAndWait(panel::showProjectSearch);
+        await(() -> listSize() == 20, "the first page should expose result actions");
+        EdtTestUtil.runInEdtAndWait(() -> {
+            JButton compare = compareButton();
+            JButton more = findButton(DocViewBundle.message("project.library.search.more"));
+            JButton open = findButton(DocViewBundle.message("project.library.open.markdown"));
+            assertNotNull("A visible entry for comparison is required", compare);
+            assertNotNull(more);
+            assertNotNull(open);
+            assertEquals(DocViewBundle.message("search.compare.action"), compare.getToolTipText());
+            assertNotNull(compare.getIcon());
+            searchList().clearSelection();
+            assertFalse(compare.isEnabled());
+            searchList().setSelectedIndex(1);
+            assertTrue(compare.isEnabled());
+            Container footer = more.getParent();
+            for (int width : new int[]{520, 320, 220, 138, 520}) {
+                footer.setSize(JBUI.scale(width), footer.getPreferredSize().height);
+                footer.doLayout();
+                compare.getParent().doLayout();
+                var hit = SwingUtilities.convertRectangle(compare.getParent(), compare.getBounds(), footer);
+                var primary = SwingUtilities.convertRectangle(open.getParent(), open.getBounds(), footer);
+                assertTrue(hit.toString(), hit.width >= compare.getIcon().getIconWidth());
+                assertTrue(hit.toString(), hit.x >= more.getX() + more.getWidth());
+                assertTrue(hit.toString(), hit.x + hit.width <= primary.x);
+                assertTrue(primary.toString(), primary.x + primary.width <= footer.getWidth());
+                assertTrue(more.getX() >= 0);
+                assertTrue(primary.toString(), primary.width >= open.getIcon().getIconWidth());
+                if (width == 138) {
+                    for (JButton button : List.of(more, compare, open)) {
+                        assertNotNull(button.getIcon());
+                        assertFalse(button.getAccessibleContext().getAccessibleName().isBlank());
+                        assertEquals(button.getAccessibleContext().getAccessibleName(), button.getToolTipText());
+                    }
+                }
+                if (width == 520) {
+                    assertFalse(compare.getText().isBlank());
+                    assertEquals(DocViewBundle.message("project.library.search.more"), more.getText());
+                    assertEquals(DocViewBundle.message("project.library.open.markdown"), open.getText());
+                }
+            }
+        });
+    }
+
+    public void testStaleStatusAndActionsRemainVisibleWhenToolWindowIsVeryNarrow() throws Exception {
+        prepareKeyboardSearch();
+        indexService.markObservedInputsChanged();
+        String stale = DocViewBundle.message("project.library.search.freshness.stale");
+        awaitStatus(stale);
+        EdtTestUtil.runInEdtAndWait(() -> {
+            JButton update = findButton(DocViewBundle.message("search.update"));
+            JComboBox<?> filter = findComponent(panel, JComboBox.class, Component::isVisible);
+            JLabel status = findComponent(panel, JLabel.class, l -> l.getText() != null && l.getText().contains(stale));
+            assertNotNull(update);
+            assertNotNull(filter);
+            assertNotNull(status);
+            Container strip = status.getParent();
+            int selected = searchList().getSelectedIndex();
+            for (int width : new int[]{520, 240, 150, 520}) {
+                strip.setSize(JBUI.scale(width), strip.getPreferredSize().height);
+                strip.doLayout();
+                strip.setSize(JBUI.scale(width), strip.getPreferredSize().height);
+                strip.doLayout();
+                update.getParent().doLayout();
+                var button = SwingUtilities.convertRectangle(update.getParent(), update.getBounds(), strip);
+                var combo = SwingUtilities.convertRectangle(filter.getParent(), filter.getBounds(), strip);
+                assertTrue("status " + status.getBounds(), status.getWidth() >= JBUI.scale(68) && status.getHeight() > 0);
+                assertTrue("update " + button, button.x >= 0 && button.width >= update.getIcon().getIconWidth());
+                assertTrue("filter " + combo + " after " + button + " in " + strip.getWidth(),
+                        combo.width >= JBUI.scale(60) && combo.x + combo.width <= strip.getWidth());
+                assertFalse(button.intersects(combo));
+                assertFalse(status.getBounds().intersects(button));
+                assertFalse(status.getBounds().intersects(combo));
+                assertTrue("update " + button, button.height > 0 && button.y + button.height <= strip.getHeight());
+                if (width == 520) {
+                    assertEquals(DocViewBundle.message("search.update"), update.getText());
+                    assertTrue(button.y < status.getHeight());
+                }
+                assertEquals(selected, searchList().getSelectedIndex());
+            }
+        });
+    }
+
     public void testNarrowSearchKeepsQueryWidthAndAccessibleCompactBackAction() throws Exception {
         EdtTestUtil.runInEdtAndWait(() -> panel.showProjectSearch());
 
@@ -701,7 +794,7 @@ public final class ProjectDocumentLibraryUiStateTest extends LightJavaCodeInsigh
         indexService.installCommittedIndex(fixture.index(), indexService.captureInputEpoch());
         awaitStatus(DocViewBundle.message("project.library.search.freshness.current"));
         for (String labelKey : List.of("project.library.back.catalog", "project.library.search.more",
-                "project.library.open.markdown")) {
+                "search.compare.action", "project.library.open.markdown")) {
             EdtTestUtil.runInEdtAndWait(panel::showProjectSearch);
             await(() -> listSize() == 20, "the first page should appear before testing its actions");
             EdtTestUtil.runInEdtAndWait(() -> {

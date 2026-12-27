@@ -18,7 +18,13 @@ import java.util.Objects;
 import java.util.stream.Collectors;
 
 /** A plain-text snapshot. Rendering a row never touches the originating PSI. */
-record PreviewCatalogItem(String title, String detail, String searchText) {
+record PreviewCatalogItem(String title, String detail, String searchText, String signature) {
+
+    static String signature(PsiMethod method) {
+        return method.getName() + "(" + Arrays.stream(method.getParameterList().getParameters())
+                .map(parameter -> parameter.getType().getCanonicalText())
+                .collect(Collectors.joining(", ")) + ")";
+    }
 
     static List<PreviewCatalogItem> capture(List<DocView> documents) {
         record Mapping(String title, String route) {}
@@ -40,16 +46,13 @@ record PreviewCatalogItem(String title, String detail, String searchText) {
             ProgressManager.checkCanceled();
             Mapping row = mappings.get(i);
             PsiMethod method = documents.get(i).getPsiMethod();
-            String signature = method == null ? "#" + (i + 1) : method.getName() + "("
-                    + Arrays.stream(method.getParameterList().getParameters())
-                            .map(parameter -> parameter.getType().getCanonicalText())
-                            .collect(Collectors.joining(", ")) + ")";
+            String signature = method == null ? "#" + (i + 1) : signature(method);
             String detail = "";
             if (titles.get(row.title()) > 1) {
                 detail = row.route().isEmpty() || routes.get(row) > 1 ? signature : row.route();
             }
             String searchText = row.title() + "  " + signature + (row.route().isEmpty() ? "" : "  " + row.route());
-            rows.add(new PreviewCatalogItem(row.title(), detail, searchText));
+            rows.add(new PreviewCatalogItem(row.title(), detail, searchText, method == null ? null : signature));
         }
         return List.copyOf(rows);
     }
