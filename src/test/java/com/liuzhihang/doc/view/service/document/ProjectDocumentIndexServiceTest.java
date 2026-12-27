@@ -115,7 +115,9 @@ public final class ProjectDocumentIndexServiceTest extends LightJavaCodeInsightF
         Files.writeString(json, "{}");
         assertEquals(ProjectDocumentQueryException.Code.INDEX_INVALID, queryFailure(() ->
                 background(() -> service.visitForReview(indicator(), (page, detail) -> fail()))).code());
-        Files.write(json, futureSchemaIndex());
+        byte[] future = futureSchemaIndex();
+        ProjectDocumentFormat.validateOwnedJson(future, "index", null);
+        Files.write(json, future);
         assertEquals(ProjectDocumentQueryException.Code.UNSUPPORTED_SCHEMA, queryFailure(() ->
                 background(() -> service.visitForReview(indicator(), (page, detail) -> fail()))).code());
     }

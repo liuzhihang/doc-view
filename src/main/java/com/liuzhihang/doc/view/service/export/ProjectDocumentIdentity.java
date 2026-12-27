@@ -13,18 +13,21 @@ import java.util.Base64;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Objects;
+import java.util.regex.Pattern;
 
 /**
  * Stable identity for one documented Java method in one project module.
  */
 public final class ProjectDocumentIdentity implements Comparable<ProjectDocumentIdentity> {
 
+    private static final Pattern DRIVE_PATH = Pattern.compile("^[A-Za-z]:/.*");
+    private static final Pattern SLUG_SEPARATORS = Pattern.compile("[^A-Za-z0-9._]+");
+
     private final String moduleName;
     private final String sourcePath;
     private final String qualifiedClassName;
     private final String methodName;
     private final List<String> parameterTypes;
-    private final byte[] canonicalBytes;
     private final String canonicalForm;
     private final String sha256;
 
@@ -41,7 +44,7 @@ public final class ProjectDocumentIdentity implements Comparable<ProjectDocument
         if (this.parameterTypes.stream().anyMatch(type -> type == null || type.isBlank())) {
             throw new IllegalArgumentException("parameterTypes must not contain blank values");
         }
-        this.canonicalBytes = encodeCanonicalIdentity();
+        byte[] canonicalBytes = encodeCanonicalIdentity();
         this.canonicalForm = Base64.getUrlEncoder().withoutPadding().encodeToString(canonicalBytes);
         this.sha256 = sha256(canonicalBytes);
     }
@@ -153,7 +156,7 @@ public final class ProjectDocumentIdentity implements Comparable<ProjectDocument
 
     private static String normalizeSourcePath(String value) {
         String path = requireText(value, "sourcePath").replace('\\', '/');
-        if (path.startsWith("/") || path.matches("^[A-Za-z]:/.*")) {
+        if (path.startsWith("/") || DRIVE_PATH.matcher(path).matches()) {
             throw new IllegalArgumentException("sourcePath must be project-relative");
         }
         List<String> normalized = new ArrayList<>();
@@ -180,7 +183,7 @@ public final class ProjectDocumentIdentity implements Comparable<ProjectDocument
     }
 
     private static String slug(String value) {
-        String slug = value.replaceAll("[^A-Za-z0-9._-]+", "-").replaceAll("-+", "-");
+        String slug = SLUG_SEPARATORS.matcher(value).replaceAll("-");
         while (slug.startsWith(".")) {
             slug = slug.substring(1);
         }

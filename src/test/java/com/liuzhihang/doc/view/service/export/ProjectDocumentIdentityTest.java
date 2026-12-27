@@ -25,6 +25,13 @@ public final class ProjectDocumentIdentityTest extends TestCase {
                 "find", List.of("java.lang.String")).sha256()));
     }
 
+    public void testPageNameKeepsExistingSeparatorsTruncationAndFallback() {
+        var mixed = identity("api", "A.java", "example.Outer$User--查询-Api", "..find--订单__v1", List.of());
+        assertEquals("User-Api-find-__v1-" + mixed.sha256() + ".md", mixed.pageFileName());
+        var longName = identity("api", "B.java", "example." + "B".repeat(60), "...", List.of());
+        assertEquals("B".repeat(48) + "-api-" + longName.sha256() + ".md", longName.pageFileName());
+    }
+
     public void testCanonicalEncodingDoesNotConflateFieldBoundaries() {
         ProjectDocumentIdentity left = identity("a|b", "c", "d", "e", List.of("f"));
         ProjectDocumentIdentity right = identity("a", "b|c", "d", "e", List.of("f"));

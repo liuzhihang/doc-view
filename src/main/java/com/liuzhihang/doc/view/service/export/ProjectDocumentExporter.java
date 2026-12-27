@@ -9,6 +9,7 @@ import com.liuzhihang.doc.view.service.document.ProjectDocumentData.*;
 import com.liuzhihang.doc.view.service.document.ProjectDocumentFormat;
 import com.liuzhihang.doc.view.service.document.ProjectDocumentQueryException;
 import com.liuzhihang.doc.view.utils.UnsavedDocumentOutputs;
+import org.jetbrains.annotations.Nullable;
 
 import java.io.IOException;
 import java.nio.channels.FileChannel;
@@ -28,7 +29,6 @@ import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HexFormat;
@@ -41,21 +41,23 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.function.BooleanSupplier;
 
+import static com.liuzhihang.doc.view.service.document.ProjectDocumentFormat.MAX_DOCUMENT_BYTES;
+import static com.liuzhihang.doc.view.service.document.ProjectDocumentFormat.MAX_INDEX_BYTES;
+import static com.liuzhihang.doc.view.service.document.ProjectDocumentFormat.sha256;
+
 /**
  * Publishes PSI-free API pages into a project directory.
  */
 public final class ProjectDocumentExporter {
 
     private static final Pattern PAGE_MARKER = Pattern.compile(
-            "^<!-- doc-view-page:v1 identity=([A-Za-z0-9_-]+) sha256=([a-f0-9]{64}) -->\\n");
+            "^<!-- doc-view-page:v1 identity=([A-Za-z0-9_-]+) sha256=(?<hash>[a-f0-9]{64}) -->\\n");
     private static final Pattern INDEX_MARKER = Pattern.compile(
-            "^<!-- doc-view-index:v1 sha256=([a-f0-9]{64}) -->\\n");
+            "^<!-- doc-view-index:v1 sha256=(?<hash>[a-f0-9]{64}) -->\\n");
     private static final String OUTPUT_ROOT = "docs/doc-view";
     private static final String API_DIRECTORY = OUTPUT_ROOT + "/apis";
     private static final String INDEX_PATH = OUTPUT_ROOT + "/index.md";
     private static final String JSON_INDEX_PATH = OUTPUT_ROOT + "/index.json";
-    private static final long MAX_PAGE_BYTES = 1024 * 1024;
-    private static final long MAX_INDEX_BYTES = 32 * 1024 * 1024;
     private final ExportObserver observer;
 
     /** A bounded, in-memory label hint only. Ownership and body checks still run on the export and query paths. */
@@ -105,10 +107,7 @@ public final class ProjectDocumentExporter {
             throw new IOException("Project root is not a directory");
         }
         List<ProjectDocumentPage> pages = normalizePages(snapshot.pages());
-        List<String> conflicts = preflight(root, pages, indicator);
-        if (!conflicts.isEmpty()) {
-            throw new ProjectDocumentConflictException(conflicts);
-        }
+        preflight(root, pages, indicator);
         try (DocumentStoreLocks.Lease lease = DocumentStoreLocks.tryAcquireWrite(root, indicator, Duration.ofSeconds(1))) {
             if (lease == null) {
                 throw busy();
@@ -160,8 +159,7 @@ public final class ProjectDocumentExporter {
     /** Encode using the publisher's exact rules, without retaining generated files or acquiring a write lock. */
     static String previewId(Path root, ProjectDocumentSnapshot snapshot, List<ProjectDocumentPage> pages,
                             ProgressIndicator indicator) throws IOException {
-        List<String> conflicts = preflight(root, pages, indicator);
-        if (!conflicts.isEmpty()) throw new ProjectDocumentConflictException(conflicts);
+        preflight(root, pages, indicator);
         IndexData index = prepare(root, snapshot, pages, indicator::checkCanceled, (path, content) -> {});
         ProjectDocumentFormat.writeIndex(index);
         return index.snapshotId();
@@ -175,9 +173,9 @@ public final class ProjectDocumentExporter {
             checkActive.run();
             String markdownPath = "apis/" + page.identity().pageFileName();
             String detailPath = markdownPath.substring(0, markdownPath.length() - 3) + ".json";
-            byte[] markdown = markedContent("page", page.identity().canonicalForm(),
+            byte[] markdown = markedMarkdown(page.identity(),
                     sourceHeader(canonicalRoot, page.identity()) + pageMarkdown(page.markdown()));
-            if (markdown.length > MAX_PAGE_BYTES) {
+            if (markdown.length > MAX_DOCUMENT_BYTES) {
                 throw new ProjectDocumentQueryException(ProjectDocumentQueryException.Code.LIMIT_EXCEEDED,
                         "Generated Markdown exceeds the page limit", markdownPath);
             }
@@ -189,7 +187,7 @@ public final class ProjectDocumentExporter {
                     data.httpMethod(), data.httpPath(), data.tags(), data.source(),
                     new FileData(markdownPath, sha256(markdown)), new FileData(detailPath, sha256(detail))));
         }
-        byte[] markdownIndex = markedIndex(indexBody(canonicalRoot, sortedPages));
+        byte[] markdownIndex = markedMarkdown(null, indexBody(canonicalRoot, sortedPages));
         if (markdownIndex.length > MAX_INDEX_BYTES) {
             throw new ProjectDocumentQueryException(ProjectDocumentQueryException.Code.LIMIT_EXCEEDED,
                     "Generated Markdown index exceeds the index limit", "index.md");
@@ -229,17 +227,14 @@ public final class ProjectDocumentExporter {
         // never an accepted original that a later atomic move may replace.
         validateOutputDirectories(canonicalRoot);
         Map<Path, TargetState> expectedTargets = snapshotTargets(canonicalRoot, contents.keySet(), indicator);
-        List<String> conflicts = preflight(canonicalRoot, sortedPages, indicator);
-        if (!conflicts.isEmpty()) {
-            throw new ProjectDocumentConflictException(conflicts);
-        }
+        preflight(canonicalRoot, sortedPages, indicator);
         if (approval != null) verifyBaseline(canonicalRoot, approval.baseline(), expectedTargets, indicator);
         Map<Path, byte[]> changed = new LinkedHashMap<>();
         List<String> unchanged = new ArrayList<>();
         for (Map.Entry<String, byte[]> entry : contents.entrySet()) {
             Path target = canonicalRoot.resolve(entry.getKey());
             TargetState state = expectedTargets.get(target);
-            if (state.exists() && MessageDigest.isEqual(state.bytes(), entry.getValue())) {
+            if (state.exists() && MessageDigest.isEqual(state.content(), entry.getValue())) {
                 unchanged.add(entry.getKey());
             } else {
                 changed.put(target, entry.getValue());
@@ -252,10 +247,10 @@ public final class ProjectDocumentExporter {
         int updatedPages = 0;
         int unchangedPages = 0;
         boolean previousIndexExisted = expectedTargets.get(previousIndex).exists();
-        for (ProjectDocumentPage page : sortedPages) {
-            String markdownPath = OUTPUT_ROOT + "/apis/" + page.identity().pageFileName();
-            Path markdownTarget = canonicalRoot.resolve(markdownPath);
-            Path detailTarget = canonicalRoot.resolve(markdownPath.substring(0, markdownPath.length() - 3) + ".json");
+        Path output = canonicalRoot.resolve(OUTPUT_ROOT);
+        for (EntryData entry : index.entries()) {
+            Path markdownTarget = output.resolve(entry.markdown().path());
+            Path detailTarget = output.resolve(entry.detail().path());
             if (!expectedTargets.get(markdownTarget).exists() && !expectedTargets.get(detailTarget).exists()) createdPages++;
             else if (changed.containsKey(markdownTarget) || changed.containsKey(detailTarget)) updatedPages++;
             else unchangedPages++;
@@ -273,10 +268,7 @@ public final class ProjectDocumentExporter {
             if (approval != null) approval.checkOutputEdits();
             checkPublication(indicator, publicationAllowed, checkInputs);
             validateOutputDirectories(canonicalRoot);
-            conflicts = changedTargets(canonicalRoot, expectedTargets);
-            if (!conflicts.isEmpty()) {
-                throw new ProjectDocumentConflictException(conflicts);
-            }
+            verifyTargets(canonicalRoot, expectedTargets);
         } catch (IOException | RuntimeException | Error throwable) {
             List<String> leftovers = cleanup(canonicalRoot, staged);
             if (!leftovers.isEmpty()) {
@@ -298,16 +290,13 @@ public final class ProjectDocumentExporter {
                     throw new ProjectDocumentConflictException(List.of(file.relativePath()));
                 }
                 if (file.relativePath().equals(JSON_INDEX_PATH)) {
-                    conflicts = changedTargets(canonicalRoot, expectedTargets);
-                    if (!conflicts.isEmpty()) {
-                        throw new ProjectDocumentConflictException(conflicts);
-                    }
+                    verifyTargets(canonicalRoot, expectedTargets);
                     checkPublication(indicator, publicationAllowed, checkInputs);
                 }
                 if (drafts.contains(file.target())) throw new ProjectDocumentConflictException(List.of(file.relativePath()));
                 atomicReplace(file);
                 published.add(file.relativePath());
-                expectedTargets.put(file.target(), TargetState.of(file.content()));
+                expectedTargets.put(file.target(), new TargetState(file.content()));
                 if (!file.relativePath().equals(JSON_INDEX_PATH)) {
                     observer.afterMove(file.relativePath());
                     checkPublication(indicator, publicationAllowed, checkInputs);
@@ -345,7 +334,7 @@ public final class ProjectDocumentExporter {
             indicator.checkCanceled();
             if (drafts.contains(target)) conflicts.add(relative(root, target));
         }
-        if (!conflicts.isEmpty()) throw new ProjectDocumentConflictException(conflicts.stream().sorted().toList());
+        rejectConflicts(conflicts);
     }
 
     static List<ProjectDocumentPage> normalizePages(List<ProjectDocumentPage> pages) {
@@ -427,15 +416,9 @@ public final class ProjectDocumentExporter {
         return delimiter + (needsPadding ? " " : "") + value + (needsPadding ? " " : "") + delimiter;
     }
 
-    private static byte[] markedContent(String type, String canonicalIdentity, String body) {
-        String marker = "<!-- doc-view-" + type + ":v1 identity=" + canonicalIdentity
-                + " sha256=" + sha256(body.getBytes(StandardCharsets.UTF_8)) + " -->\n";
-        return (marker + body).getBytes(StandardCharsets.UTF_8);
-    }
-
-    private static byte[] markedIndex(String body) {
-        String marker = "<!-- doc-view-index:v1 sha256="
-                + sha256(body.getBytes(StandardCharsets.UTF_8)) + " -->\n";
+    private static byte[] markedMarkdown(@Nullable ProjectDocumentIdentity identity, String body) {
+        String type = identity == null ? "index:v1" : "page:v1 identity=" + identity.canonicalForm();
+        String marker = "<!-- doc-view-" + type + " sha256=" + sha256(body.getBytes(StandardCharsets.UTF_8)) + " -->\n";
         return (marker + body).getBytes(StandardCharsets.UTF_8);
     }
 
@@ -467,15 +450,13 @@ public final class ProjectDocumentExporter {
         if (bytes == null || !sha256(bytes).equals(file.sha256())) throw ProjectDocumentReview.stale();
     }
 
-    private static List<String> preflight(Path projectRoot, List<ProjectDocumentPage> pages,
-                                          ProgressIndicator indicator) throws IOException {
+    private static void preflight(Path projectRoot, List<ProjectDocumentPage> pages,
+                                  ProgressIndicator indicator) throws IOException {
         List<String> conflicts = new ArrayList<>();
         checkDirectory(projectRoot, "docs", conflicts);
         checkDirectory(projectRoot, OUTPUT_ROOT, conflicts);
         checkDirectory(projectRoot, API_DIRECTORY, conflicts);
-        if (!conflicts.isEmpty()) {
-            return conflicts.stream().distinct().sorted().toList();
-        }
+        rejectConflicts(conflicts);
 
         Path lock = projectRoot.resolve(OUTPUT_ROOT).resolve(".doc-view.lock");
         if (Files.exists(lock, LinkOption.NOFOLLOW_LINKS) && !Files.isRegularFile(lock, LinkOption.NOFOLLOW_LINKS)) {
@@ -484,30 +465,50 @@ public final class ProjectDocumentExporter {
         for (ProjectDocumentPage page : pages) {
             indicator.checkCanceled();
             String relativePath = API_DIRECTORY + "/" + page.identity().pageFileName();
-            checkPageTarget(projectRoot.resolve(relativePath), page.identity(), relativePath, conflicts);
+            checkTarget(projectRoot, relativePath, page.identity(), conflicts);
             String jsonPath = relativePath.substring(0, relativePath.length() - 3) + ".json";
-            checkJsonTarget(projectRoot.resolve(jsonPath), "api", page.identity(), jsonPath, conflicts);
+            checkTarget(projectRoot, jsonPath, page.identity(), conflicts);
         }
-        checkIndexTarget(projectRoot.resolve(INDEX_PATH), INDEX_PATH, conflicts);
-        checkJsonTarget(projectRoot.resolve(JSON_INDEX_PATH), "index", null, JSON_INDEX_PATH, conflicts);
-        return conflicts.stream().distinct().sorted().toList();
+        checkTarget(projectRoot, INDEX_PATH, null, conflicts);
+        checkTarget(projectRoot, JSON_INDEX_PATH, null, conflicts);
+        rejectConflicts(conflicts);
     }
 
-    private static void checkJsonTarget(Path target, String kind, ProjectDocumentIdentity identity,
-                                        String relative, List<String> conflicts) throws IOException {
+    private static void checkTarget(Path root, String relative, @Nullable ProjectDocumentIdentity identity,
+                                    List<String> conflicts) throws IOException {
+        Path target = root.resolve(relative);
         if (!Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
             return;
         }
+        boolean index = identity == null;
         if (Files.isSymbolicLink(target) || !Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS)
-                || Files.size(target) > (kind.equals("index") ? MAX_INDEX_BYTES : MAX_PAGE_BYTES)) {
+                || Files.size(target) > (index ? MAX_INDEX_BYTES : MAX_DOCUMENT_BYTES)) {
             conflicts.add(relative);
             return;
         }
+        byte[] bytes = readBounded(target);
+        if (relative.endsWith(".json")) {
+            try {
+                ProjectDocumentFormat.validateOwnedJson(bytes, index ? "index" : "api", identity);
+            } catch (IllegalArgumentException invalid) {
+                conflicts.add(relative);
+            }
+            return;
+        }
         try {
-            ProjectDocumentFormat.validateOwnedJson(readBounded(target), kind, identity);
-        } catch (IllegalArgumentException invalid) {
+            String content = StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes)).toString();
+            if (verifiedBody(identity, content) == null) conflicts.add(relative);
+        } catch (CharacterCodingException invalidUtf8) {
             conflicts.add(relative);
         }
+    }
+
+    private static String verifiedBody(@Nullable ProjectDocumentIdentity identity, String content) {
+        Matcher marker = (identity == null ? INDEX_MARKER : PAGE_MARKER).matcher(content);
+        if (!marker.find()) return null;
+        if (identity != null && !marker.group(1).equals(identity.canonicalForm())) return null;
+        String body = content.substring(marker.end());
+        return marker.group("hash").equals(sha256(body.getBytes(StandardCharsets.UTF_8))) ? body : null;
     }
 
     private static Map<Path, TargetState> snapshotTargets(Path projectRoot,
@@ -518,26 +519,31 @@ public final class ProjectDocumentExporter {
             indicator.checkCanceled();
             Path target = projectRoot.resolve(relativePath);
             if (!Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
-                states.put(target, TargetState.absent());
+                states.put(target, new TargetState(null));
             } else if (Files.isSymbolicLink(target)
                     || !Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS)) {
                 throw new ProjectDocumentConflictException(List.of(relativePath));
             } else {
-                states.put(target, TargetState.of(readBounded(target)));
+                states.put(target, new TargetState(readBounded(target)));
             }
         }
         return states;
     }
 
-    private static List<String> changedTargets(Path projectRoot, Map<Path, TargetState> expectedTargets)
-            throws IOException {
+    private static void verifyTargets(Path projectRoot, Map<Path, TargetState> expectedTargets) throws IOException {
         List<String> conflicts = new ArrayList<>();
         for (Map.Entry<Path, TargetState> entry : expectedTargets.entrySet()) {
             if (!entry.getValue().matches(entry.getKey())) {
                 conflicts.add(relative(projectRoot, entry.getKey()));
             }
         }
-        return conflicts.stream().distinct().sorted().toList();
+        rejectConflicts(conflicts);
+    }
+
+    private static void rejectConflicts(List<String> conflicts) throws ProjectDocumentConflictException {
+        if (!conflicts.isEmpty()) {
+            throw new ProjectDocumentConflictException(conflicts.stream().distinct().sorted().toList());
+        }
     }
 
     private static void validateOutputDirectories(Path projectRoot) throws IOException {
@@ -578,68 +584,6 @@ public final class ProjectDocumentExporter {
         }
     }
 
-    private static void checkPageTarget(Path target,
-                                        ProjectDocumentIdentity expectedIdentity,
-                                        String relative,
-                                        List<String> conflicts) throws IOException {
-        if (!Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
-            return;
-        }
-        if (Files.isSymbolicLink(target) || !Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS)) {
-            conflicts.add(relative);
-            return;
-        }
-        if (Files.size(target) > (relative.equals(INDEX_PATH) ? MAX_INDEX_BYTES : MAX_PAGE_BYTES)) {
-            conflicts.add(relative);
-            return;
-        }
-        String content;
-        try {
-            content = StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(readBounded(target))).toString();
-        } catch (CharacterCodingException invalidUtf8) {
-            conflicts.add(relative);
-            return;
-        }
-        if (verifiedBody(expectedIdentity, content) == null) conflicts.add(relative);
-    }
-
-    private static String verifiedBody(ProjectDocumentIdentity identity, String content) {
-        Matcher marker = PAGE_MARKER.matcher(content);
-        if (!marker.find() || !marker.group(1).equals(identity.canonicalForm())) return null;
-        String body = content.substring(marker.end());
-        return marker.group(2).equals(sha256(body.getBytes(StandardCharsets.UTF_8))) ? body : null;
-    }
-
-    private static void checkIndexTarget(Path target, String relative, List<String> conflicts) throws IOException {
-        if (!Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
-            return;
-        }
-        if (Files.isSymbolicLink(target) || !Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS)) {
-            conflicts.add(relative);
-            return;
-        }
-        if (Files.size(target) > (relative.equals(INDEX_PATH) ? MAX_INDEX_BYTES : MAX_PAGE_BYTES)) {
-            conflicts.add(relative);
-            return;
-        }
-        String content;
-        try {
-            content = StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(readBounded(target))).toString();
-        } catch (CharacterCodingException invalidUtf8) {
-            conflicts.add(relative);
-            return;
-        }
-        Matcher marker = INDEX_MARKER.matcher(content);
-        if (!marker.find()) {
-            conflicts.add(relative);
-            return;
-        }
-        String body = content.substring(marker.end());
-        if (!marker.group(1).equals(sha256(body.getBytes(StandardCharsets.UTF_8)))) {
-            conflicts.add(relative);
-        }
-    }
-
     private static void ensureDirectory(Path directory) throws IOException {
         if (!Files.exists(directory, LinkOption.NOFOLLOW_LINKS)) {
             try {
@@ -676,9 +620,9 @@ public final class ProjectDocumentExporter {
     }
 
     private static byte[] readBounded(Path path) throws IOException {
-        long limit = path.getFileName().toString().startsWith("index.") ? MAX_INDEX_BYTES : MAX_PAGE_BYTES;
+        int limit = path.getFileName().toString().startsWith("index.") ? MAX_INDEX_BYTES : MAX_DOCUMENT_BYTES;
         try (var input = Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS)) {
-            byte[] bytes = input.readNBytes((int) limit + 1);
+            byte[] bytes = input.readNBytes(limit + 1);
             if (bytes.length > limit) {
                 throw new IOException("Project document exceeds its size limit");
             }
@@ -716,14 +660,6 @@ public final class ProjectDocumentExporter {
         return value.replace("\\", "\\\\").replace("[", "\\[").replace("]", "\\]");
     }
 
-    private static String sha256(byte[] bytes) {
-        try {
-            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
-        } catch (NoSuchAlgorithmException impossible) {
-            throw new IllegalStateException("SHA-256 is unavailable", impossible);
-        }
-    }
-
     private record StagedFile(Path target, Path temporary, byte[] content, String relativePath) {
     }
 
@@ -738,28 +674,17 @@ public final class ProjectDocumentExporter {
         }
     }
 
-    private record TargetState(boolean exists, byte[] content) {
-        private TargetState {
-            content = content == null ? null : content.clone();
-        }
-
-        private static TargetState absent() {
-            return new TargetState(false, null);
-        }
-
-        private static TargetState of(byte[] content) {
-            return new TargetState(true, content);
-        }
-
-        private byte[] bytes() {
-            return content == null ? null : content.clone();
+    // These arrays come from private reads or freshly encoded files. They never leave this export.
+    private record TargetState(byte[] content) {
+        private boolean exists() {
+            return content != null;
         }
 
         private boolean matches(Path target) throws IOException {
             if (!Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
-                return !exists;
+                return !exists();
             }
-            return exists && !Files.isSymbolicLink(target)
+            return exists() && !Files.isSymbolicLink(target)
                     && Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS)
                     && MessageDigest.isEqual(content, readBounded(target));
         }

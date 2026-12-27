@@ -144,6 +144,23 @@ public final class ProjectDocumentExporterTest extends TestCase {
         assertFalse(Files.exists(projectRoot.resolve("docs/doc-view/index.md")));
     }
 
+    public void testPreflightReportsAllPageAndIndexConflictsInPathOrder() throws Exception {
+        var page = page("core", "src/UserApi.java", "find", List.of(), "# Find\n");
+        String markdown = "docs/doc-view/apis/" + page.identity().pageFileName();
+        var paths = List.of(markdown.replace(".md", ".json"), markdown, "docs/doc-view/index.json", "docs/doc-view/index.md");
+        Files.createDirectories(projectRoot.resolve("docs/doc-view/apis"));
+        for (String path : paths) Files.writeString(projectRoot.resolve(path), "local edits");
+
+        try {
+            export(new ProjectDocumentExporter(), List.of(page));
+            fail("Expected a single conflict listing every edited target");
+        } catch (ProjectDocumentConflictException conflict) {
+            assertEquals(paths, conflict.conflicts());
+        }
+        for (String path : paths) assertEquals("local edits", Files.readString(projectRoot.resolve(path)));
+        assertFalse(Files.exists(projectRoot.resolve("docs/doc-view/.doc-view.lock")));
+    }
+
     public void testEditedManagedPageBlocksTheWholeUpdate() throws Exception {
         ProjectDocumentPage original = page("core", "src/main/java/example/UserApi.java", "find", List.of(),
                 "# Find\n\nOriginal.\n");
